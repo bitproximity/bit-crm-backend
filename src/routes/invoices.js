@@ -239,8 +239,36 @@ router.post('/', async (req, res) => {
 // se podían calcular los días promedio de cobro. Si se vuelve a «pendiente», se retiran los pagos que se crearon así.
 const MARKED_PAID_METHOD = 'Marcada como pagada';
 
+// El estado de cobro sale de los montos: «pagada» si lo cobrado cubre el total, «parcial» si hay algo,
+// «pendiente» si nada. Antes se podía guardar «pendiente» con la factura ya cobrada (BP0006): la factura
+// salía pendiente en Facturación pero sumaba como cobrada en los reportes.
+function statusFromAmounts(paid, total, current) {
+  if (current === 'cancelada') return 'cancelada';
+  const p = Number(paid || 0), t = Number(total || 0);
+  if (t > 0 && p >= t - 0.005) return 'pagada';
+  if (p > 0.005) return 'parcial';
+  return 'pendiente';
+}
+
 router.patch('/:id', async (req, res) => {
   const { id } = req.params;
+  const body = { ...(req.body || {}) };
+  const hasPaid = Object.prototype.hasOwnProperty.call(body, 'paid_amount');
+  if ((body.status && body.status !== 'cancelada') || hasPaid) {
+    const { data: cur } = await supabase.from('invoices').select('total, paid_amount, status').eq('id', id).single();
+    if (cur) {
+      if (!hasPaid && body.status === 'pagada' && Number(cur.paid_amount || 0) < Number(cur.total || 0) - 0.005) {
+        body.paid_amount = Number(cur.total || 0); // marcarla «pagada» a mano registra el cobro completo
+      } else if (!hasPaid && body.status === 'pendiente' && Number(cur.paid_amount || 0) > 0) {
+        // volver a «pendiente» retira solo los cobros marcados a mano; los pagos reales se quedan
+        const { data: pays } = await supabase.from('invoice_payments').select('amount, method').eq('invoice_id', id);
+        const manual = (pays || []).filter((x) => x.method === MARKED_PAID_METHOD).reduce((a, x) => a + Number(x.amount || 0), 0);
+        body.paid_amount = Math.max(0, round2(Number(cur.paid_amount || 0) - manual));
+      }
+      body.status = statusFromAmounts(body.paid_amount ?? cur.paid_amount, cur.total, body.status || cur.status);
+    }
+  }
+  req.body = body;
   const touchesPaid = Object.prototype.hasOwnProperty.call(req.body || {}, 'paid_amount');
   const before = touchesPaid ? (await supabase.from('invoices').select('id, paid_amount').eq('id', id).single()).data : null;
 

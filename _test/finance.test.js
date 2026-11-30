@@ -249,6 +249,15 @@ const srv = app.listen(0, async () => {
   fake.db.invoice_payments.push({ id: 'manual', invoice_id: 'pay1', amount: 50, method: 'Transferencia', paid_at: '2026-10-01T00:00:00Z' });
   r = await call('PATCH', '/api/invoices/pay1', { paid_amount: 0, status: 'pendiente' });
   ok(fake.db.invoice_payments.some((p) => p.id === 'manual') && pagos().length === 1, 'solo se retiran los pagos creados al marcar; un pago registrado a mano no se borra');
+  fake.db.invoices.push(inv('bp6', 'Unicentro', 75, 'USD'));
+  await call('PATCH', '/api/invoices/bp6', { status: 'pagada' });
+  ok(get('bp6').status === 'pagada' && get('bp6').paid_amount === 75 && fake.db.invoice_payments.some((p) => p.invoice_id === 'bp6' && p.amount === 75), 'elegir «Pagada» en Detalles registra el cobro completo');
+  await call('PATCH', '/api/invoices/bp6', { client_name: 'Unicentro SA', status: 'pendiente' });
+  ok(get('bp6').status === 'pendiente' && get('bp6').paid_amount === 0 && !fake.db.invoice_payments.some((p) => p.invoice_id === 'bp6'), 'volver a «Pendiente» en Detalles retira ese cobro: nunca queda «pendiente» con monto cobrado');
+  await call('PATCH', '/api/invoices/bp6', { paid_amount: 30 });
+  ok(get('bp6').status === 'parcial', 'registrar un cobro parcial cambia el estado a «parcial»');
+  await call('PATCH', '/api/invoices/bp6', { status: 'cancelada' });
+  ok(get('bp6').status === 'cancelada', 'anular sigue funcionando');
 
   // tratos estáticos
   fake.db.deals.push({ id: 'o1', title: 'Abierto viejo', value: 6000, currency: 'USD', status: 'abierto', owner_id: 'u-ana', created_at: '2026-01-01T00:00:00Z', companies: { name: 'Acme' }, pipelines: { name: 'Bit WiFi' }, pipeline_stages: { name: 'Demo' }, team_members: { full_name: 'Ana' } },
