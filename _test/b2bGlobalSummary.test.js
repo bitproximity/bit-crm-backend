@@ -34,6 +34,7 @@ ok(all.period.from === '2025-05' && all.totals.meetings === 6, '«Todo»: desde 
 
 const { isExcludedExecutive } = require('../src/utils/bitProspectTeam');
 ok(isExcludedExecutive('Martina') && isExcludedExecutive('martina villacreses') && isExcludedExecutive('MARTINA  Villacreses') && !isExcludedExecutive('Mariana') && !isExcludedExecutive('Sofía Pérez') && !isExcludedExecutive(''), 'Martina queda fuera del resumen escrita como sea; Mariana y Sofía no');
+ok(isExcludedExecutive('Ana Espinel') && isExcludedExecutive('ana') && !isExcludedExecutive('Andrea Calderón'), 'Ana Espinel (eliminada) pasa a «Ex miembros del equipo»; Andrea no');
 
 // Martina: sin fila, pero sus reuniones siguen sumando a los totales y al reparto por marca.
 const h = computeGlobalSummary(records, { today: '2026-11-22', team: ['Sofía Pérez', 'Ana Espinel'], hideExecutive: isExcludedExecutive });
