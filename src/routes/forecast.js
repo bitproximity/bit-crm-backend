@@ -1,5 +1,6 @@
 const express = require('express');
 const supabase = require('../config/supabase');
+const { buildConverter } = require('../utils/currency');
 const { fetchAll, selectIn } = require('../utils/fetchAll');
 const { requireAuth } = require('../middleware/auth');
 const { requirePage } = require('../middleware/pagePermissions');
@@ -23,8 +24,9 @@ router.get('/', async (req, res) => {
     supabase.from('exchange_rates').select('*'),
   ]);
 
-  const rateMap = Object.fromEntries((rates || []).map((r) => [r.currency, Number(r.rate_to_usd)]));
-  const toUsd = (value, currency) => Number(value || 0) * (rateMap[currency] ?? 1);
+  // Moneda sin tasa: suma 0 y se avisa en missing_rates (antes contaba 1 a 1 como USD)
+  const conv = buildConverter(rates);
+  const toUsd = conv.toUsd;
 
   const now = new Date();
   const buckets = {};
@@ -44,7 +46,7 @@ router.get('/', async (req, res) => {
     buckets[key].deal_count += 1;
   });
 
-  res.json({
+  res.json({ missing_rates: [...conv.missing],
     months: Object.values(buckets).map((b) => ({
       ...b,
       weighted_usd: Math.round(b.weighted_usd),

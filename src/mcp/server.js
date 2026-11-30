@@ -512,8 +512,8 @@ function buildServer(teamMember) {
         fetchAll(supabase.from('deals').select('value, currency').eq('status', 'abierto')),
         supabase.from('exchange_rates').select('*'),
       ]);
-      const rateMap = Object.fromEntries((rates || []).map((r) => [r.currency, Number(r.rate_to_usd)]));
-      const openPipelineValueUsd = (valueRows || []).reduce((sum, d) => sum + Number(d.value || 0) * (rateMap[d.currency] ?? 1), 0);
+      const conv = require('../utils/currency').buildConverter(rates);
+      const openPipelineValueUsd = (valueRows || []).reduce((sum, d) => sum + conv.toUsd(d.value, d.currency), 0);
       return textResult({
         open_deals: openDeals || 0,
         won_this_month: wonThisMonth || 0,

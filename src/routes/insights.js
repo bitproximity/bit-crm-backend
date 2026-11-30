@@ -1,5 +1,6 @@
 const express = require('express');
 const supabase = require('../config/supabase');
+const { buildConverter } = require('../utils/currency');
 const { fetchAll, selectIn } = require('../utils/fetchAll');
 const { requireAuth } = require('../middleware/auth');
 const { requirePage } = require('../middleware/pagePermissions');
@@ -236,10 +237,14 @@ router.get('/dashboard', async (req, res) => {
   // MXN, PYG...) sin convertir — mismo bug ya arreglado antes en Pipeline por etapa/Empresa,
   // pero acá nunca se había tocado. Un solo trato grande en COP o PYG podía inflar un mes
   // o el promedio muy por encima de la realidad.
-  const rateMap = Object.fromEntries((rates || []).map((r) => [r.currency, Number(r.rate_to_usd)]));
-  const toUsd = (value, currency) => Number(value || 0) * (rateMap[currency] ?? 1);
+  // Moneda sin tasa: suma 0 y se avisa en missing_rates (antes contaba 1 a 1 como USD)
+  const conv = buildConverter(rates);
+  const toUsd = conv.toUsd;
 
-  const monthKey = (iso) => iso.slice(0, 7); // YYYY-MM
+  // Mes en la zona del negocio (Panamá): antes se cortaba en UTC y un trato creado el último día
+  // del mes después de las 19:00 caía en el mes siguiente.
+  const { dateInTz } = require('../utils/businessDate');
+  const monthKey = (iso) => dateInTz(iso).slice(0, 7); // YYYY-MM
   const monthLabel = (key) => {
     const [, m] = key.split('-');
     return ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'][Number(m) - 1];
@@ -250,7 +255,7 @@ router.get('/dashboard', async (req, res) => {
   const createdByMonth = {};
   months.forEach((m) => { createdByMonth[m] = {}; });
   (deals || []).forEach((d) => {
-    if (d.created_at < yearStart || d.created_at >= yearEnd) return;
+    if (!d.created_at) return;
     const key = monthKey(d.created_at);
     if (!createdByMonth[key]) return;
     const pName = pipelineNameById[d.pipeline_id] || 'Sin pipeline';
@@ -501,7 +506,7 @@ router.get('/dashboard', async (req, res) => {
   });
   const deals_won_by_month = months.map((m) => ({ month: m, label: monthLabel(m), value: Math.round(wonByMonth[m]), is_current_month: m === monthKey(new Date().toISOString()) }));
 
-  res.json({
+  res.json({ missing_rates: [...conv.missing],
     year,
     pipelines: visiblePipelines,
     deals_by_month,

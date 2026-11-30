@@ -1,5 +1,6 @@
 const express = require('express');
 const supabase = require('../config/supabase');
+const { buildConverter } = require('../utils/currency');
 const { fetchAll, selectIn } = require('../utils/fetchAll');
 const { requireAuth } = require('../middleware/auth');
 const { memo } = require('../utils/memo');
@@ -77,8 +78,9 @@ async function buildDashboard(teamMember) {
       .eq('deals.status', 'ganado'),
   ]);
 
-  const rateMap = Object.fromEntries((rates || []).map((r) => [r.currency, Number(r.rate_to_usd)]));
-  const toUsd = (value, currency) => Number(value || 0) * (rateMap[currency] ?? 1);
+  // Moneda sin tasa: suma 0 y se avisa en missing_rates (antes contaba 1 a 1 como USD)
+  const conv = buildConverter(rates);
+  const toUsd = conv.toUsd;
   // El valor total abierto sale de las mismas filas que el desglose por pipeline (antes era una
   // consulta aparte idéntica).
   const openPipelineValueUsd = (pipelineValueRows || []).reduce((sum, d) => sum + toUsd(d.value, d.currency), 0);
@@ -130,6 +132,7 @@ async function buildDashboard(teamMember) {
     .sort((a, b) => b.revenue_usd - a.revenue_usd)[0] || null;
 
   return {
+    missing_rates: [...conv.missing],
     open_deals: openDeals || 0,
     won_this_month: wonThisMonth || 0,
     lost_this_month: lostThisMonth || 0,

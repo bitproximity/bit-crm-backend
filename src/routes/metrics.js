@@ -1,5 +1,6 @@
 const express = require('express');
 const supabase = require('../config/supabase');
+const { buildConverter } = require('../utils/currency');
 const { fetchAll, selectIn } = require('../utils/fetchAll');
 const { requireAuth } = require('../middleware/auth');
 const { requirePage } = require('../middleware/pagePermissions');
@@ -45,8 +46,9 @@ router.get('/', async (req, res) => {
     supabase.from('exchange_rates').select('*'),
   ]);
 
-  const rateMap = Object.fromEntries((rates || []).map((r) => [r.currency, Number(r.rate_to_usd)]));
-  const toUsd = (value, currency) => Number(value || 0) * (rateMap[currency] ?? 1);
+  // Moneda sin tasa: suma 0 y se avisa en missing_rates (antes contaba 1 a 1 como USD)
+  const conv = buildConverter(rates);
+  const toUsd = conv.toUsd;
 
   // Deals por etapa
   // FIX: sumaba d.value crudo de distintas monedas (USD, COP, MXN, PYG...) sin convertir —
@@ -98,7 +100,7 @@ router.get('/', async (req, res) => {
   const lost = (wonLost || []).filter((d) => d.status === 'perdido').length;
   const winRate = won + lost > 0 ? Math.round((won / (won + lost)) * 100) : null;
 
-  res.json({
+  res.json({ missing_rates: [...conv.missing],
     deals_by_stage: Object.values(stageMap).map((s) => ({ ...s, value: Math.round(s.value) })),
     tasks_by_status: taskMap,
     project_progress: progress,
@@ -152,17 +154,19 @@ router.get('/meetings', async (req, res) => {
 // GET /api/metrics/products — ranking de productos por ingresos reales (tratos ganados),
 // desglosado por país e industria de la empresa compradora.
 router.get('/products', async (req, res) => {
+  // fetchAll: sin paginar, Supabase corta en 1.000 líneas y el ranking quedaba incompleto en silencio
   const [{ data: items, error }, { data: rates }] = await Promise.all([
-    supabase
+    fetchAll(supabase
       .from('deal_line_items')
-      .select('quantity, unit_price, currency, product_id, products(name), deals!inner(status, company_id, companies(country, industry))')
-      .eq('deals.status', 'ganado'),
+      .select('id, quantity, unit_price, currency, product_id, products(name), deals!inner(status, company_id, companies(country, industry))')
+      .eq('deals.status', 'ganado')),
     supabase.from('exchange_rates').select('*'),
   ]);
   if (error) return res.status(500).json({ error: error.message });
 
-  const rateMap = Object.fromEntries((rates || []).map((r) => [r.currency, Number(r.rate_to_usd)]));
-  const toUsd = (value, currency) => Number(value || 0) * (rateMap[currency] ?? 1);
+  // Moneda sin tasa: suma 0 y se avisa en missing_rates (antes contaba 1 a 1 como USD)
+  const conv = buildConverter(rates);
+  const toUsd = conv.toUsd;
 
   const products = {};
 
@@ -205,7 +209,7 @@ router.get('/products', async (req, res) => {
     }))
     .sort((a, b) => b.revenue_usd - a.revenue_usd);
 
-  res.json({ products: result, top: result[0] || null });
+  res.json({ missing_rates: [...conv.missing], products: result, top: result[0] || null });
 });
 
 module.exports = router;
