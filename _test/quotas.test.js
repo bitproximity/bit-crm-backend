@@ -23,7 +23,7 @@ const db = {
     { id: 'r7', executive: 'Sofia', created_by: MARIO, meeting_date: '2026-09-30', realized_date: '2026-10-02T09:00:00+00:00', companies: { name: 'Agape' } }, // programada en septiembre, realizada en octubre
     // reuniones de personas que NO son del equipo de prospección: se ignoran sin avisar
     { id: 'r10', executive: 'Mario Ramos', created_by: MARIO, meeting_date: '2026-10-14', realized_date: null, companies: { name: 'Agape' } },
-    { id: 'r11', executive: 'martina', created_by: MARIO, meeting_date: '2026-10-15', realized_date: null, companies: { name: 'Agape' } },
+    { id: 'r11', executive: 'martina', created_by: MARIO, created_at: '2026-10-01T15:00:00Z', meeting_date: '2026-10-15', realized_date: null, companies: { name: 'Agape' } },
     // sin «Ejecutivo» y cargada por alguien fuera del equipo: no es de nadie, y SÍ se avisa
     { id: 'r12', executive: '', created_by: MARIO, meeting_date: '2026-10-16', realized_date: null, companies: { name: 'Agape' } },
     // otros meses: no deben contarse en octubre
@@ -77,7 +77,7 @@ const { isExcludedFromBitProspect } = require('../src/utils/bitProspectTeam');
 ok(normName('  SOFÍA   Florido ') === 'sofia florido', 'normaliza mayúsculas, tildes y espacios');
 const team = db.team_members.filter((m) => m.active && !isExcludedFromBitProspect(m.full_name));
 const ignored = db.team_members.filter((m) => m.active && isExcludedFromBitProspect(m.full_name));
-ok(['Mario Ramos', 'mario  RAMOS', 'Martina Villacreses', 'Diego Molina', 'Jorge'].every(isExcludedFromBitProspect) && !['Sofía Florido', 'Ana Gabriela Espinel', 'Andrea Calderón', 'Laura Gómez'].some(isExcludedFromBitProspect), 'excluidos: Mario, Martina, Diego y Jorge (sin importar mayúsculas ni espacios); el equipo de prospección no');
+ok(['Mario Ramos', 'mario  RAMOS', 'Diego Molina', 'Jorge'].every(isExcludedFromBitProspect) && !['Sofía Florido', 'Ana Gabriela Espinel', 'Andrea Calderón', 'Laura Gómez', 'Martina Villacreses'].some(isExcludedFromBitProspect), 'excluidos: Mario, Diego y Jorge (sin importar mayúsculas ni espacios); el equipo de prospección y Martina (volvió) no');
 const match = buildMemberMatcher(team);
 ok(match('Sofia') === SOFIA && match('SOFÍA FLORIDO') === SOFIA, '«Sofia» y el nombre completo reconocen a Sofía Florido');
 ok(match('Ana Gabriela') === ANA && match('ana gabriela espinel') === ANA, '«Ana Gabriela» reconoce a Ana Gabriela Espinel');
@@ -115,8 +115,9 @@ const srv = app.listen(0, async () => {
   ok(r.status === 200 && r.json.month === '2026-10', 'GET devuelve el mes pedido');
   const names = r.json.rows.map((x) => x.full_name);
   ok(!names.includes('Diego Molina') && !names.includes('Persona Inactiva'), 'no aparecen los excluidos de Bit Prospect ni los usuarios inactivos');
-  ok(!names.includes('Mario Ramos') && !names.includes('Martina Villacreses'), 'Mario y Martina ya no aparecen en la lista de metas');
-  ok(names.join('|') === 'Ana Gabriela Espinel|Andrea Calderón|Laura Gómez|Sofía Florido', 'la lista queda con las personas de prospección (más Carolina cuando tenga usuario)');
+  ok(!names.includes('Mario Ramos') && names.includes('Martina Villacreses'), 'Mario no aparece en metas; Martina sí (volvió al equipo)');
+  ok(r.json.rows.find((x) => x.full_name === 'Martina Villacreses').scheduled === 0, 'su reunión de antes del regreso no le cuenta (va a «Ex miembros del equipo»)');
+  ok(names.join('|') === 'Ana Gabriela Espinel|Andrea Calderón|Laura Gómez|Martina Villacreses|Sofía Florido', 'la lista queda con las personas de prospección (más Carolina cuando tenga usuario)');
   ok(names.join('|') === [...names].sort((a, b) => a.localeCompare(b, 'es')).join('|'), 'ordenado alfabéticamente');
   const sofia = r.json.rows.find((x) => x.team_member_id === SOFIA);
   ok(sofia.scheduled === 2 && sofia.realized === 2 && sofia.actual === 2 && sofia.target === null, 'Sofía: avance correcto y sin meta todavía');

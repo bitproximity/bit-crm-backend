@@ -7,7 +7,7 @@ const { requireAuth } = require('../middleware/auth');
 const { requirePage } = require('../middleware/pagePermissions');
 const { computeB2bDashboard } = require('../utils/b2bDashboard');
 const { logAudit } = require('../utils/audit');
-const { isExcludedFromBitProspect, isExcludedExecutive } = require('../utils/bitProspectTeam');
+const { isExcludedFromBitProspect, isExcludedExecutive, tagFormerRecords } = require('../utils/bitProspectTeam');
 const { todayInTz } = require('../utils/businessDate');
 const { findCompanyIdByName } = require('../utils/findCompany');
 
@@ -338,7 +338,7 @@ router.get('/dashboard', async (req, res) => {
     getBitProspectTeam(),
   ]);
   if (error) return res.status(500).json({ error: error.message });
-  res.json(computeB2bDashboard(records, team));
+  res.json(computeB2bDashboard(tagFormerRecords(records), team));
 });
 
 // GET /api/b2b/leaderboard — rendimiento por persona cruzando TODOS los clientes,
@@ -349,7 +349,7 @@ router.get('/leaderboard', async (req, res) => {
     getBitProspectTeam(),
   ]);
   if (error) return res.status(500).json({ error: error.message });
-  records = records || [];
+  records = tagFormerRecords(records || []);
 
   // Totales con todas las reuniones; en las filas por persona no aparece quien ya no está en el equipo.
   const global = computeB2bDashboard(records, team || []);
@@ -392,12 +392,12 @@ router.get('/team', async (req, res) => {
 router.get('/global-summary', async (req, res) => {
   const ym = (v) => (typeof v === 'string' && /^\d{4}-\d{2}$/.test(v) ? v : undefined);
   const [{ data: records, error }, team] = await Promise.all([
-    fetchAll(supabase.from('b2b_records').select('id, status, meeting_date, realized_date, executive, industry, country, client_company_id, created_by, team_members(full_name), companies(name)')),
+    fetchAll(supabase.from('b2b_records').select('id, status, meeting_date, realized_date, executive, industry, country, client_company_id, created_by, created_at, team_members(full_name), companies(name)')),
     getBitProspectTeam(),
   ]);
   if (error) return res.status(500).json({ error: error.message });
   const { computeGlobalSummary } = require('../utils/b2bGlobalSummary');
-  res.json(computeGlobalSummary(records || [], {
+  res.json(computeGlobalSummary(tagFormerRecords(records || []), {
     hideExecutive: isExcludedExecutive,
     from: req.query.from === 'all' ? 'all' : ym(req.query.from),
     to: ym(req.query.to),

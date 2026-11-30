@@ -2,7 +2,7 @@ const express = require('express');
 const supabase = require('../config/supabase');
 const { requireAuth, requireRole } = require('../middleware/auth');
 const { logAudit } = require('../utils/audit');
-const { isExcludedFromBitProspect } = require('../utils/bitProspectTeam');
+const { isExcludedFromBitProspect, tagFormerRecords, EX_LABEL } = require('../utils/bitProspectTeam');
 const { fetchAll } = require('../utils/fetchAll');
 const { monthInTz } = require('../utils/businessDate');
 const { computeProgress, previousMonth } = require('../utils/quotaProgress');
@@ -23,7 +23,7 @@ function monthBounds(month) {
 // (si la tiene) y el avance real: reuniones AGENDADAS (fecha programada en el mes) y REALIZADAS (fecha
 // realizada en el mes), en general y por cliente. Incluye la meta del mes anterior (para copiarla) y las
 // reuniones cuyo «Ejecutivo» no coincide con ningún usuario activo (`unmatched`), que antes se perdían.
-const RECORD_COLS = 'id, executive, created_by, meeting_date, realized_date, companies(name)';
+const RECORD_COLS = 'id, executive, created_by, created_at, meeting_date, realized_date, companies(name)';
 
 router.get('/', async (req, res) => {
   const month = req.query.month || monthInTz();
@@ -44,10 +44,11 @@ router.get('/', async (req, res) => {
   // Mismo criterio que /leaderboard: quien no hace prospección/reuniones para Bit Prospect
   // (soporte técnico, un socio externo) no debería aparecer con una meta de reuniones.
   const team = (teamRes.data || []).filter((m) => !isExcludedFromBitProspect(m.full_name));
-  const ignored = (teamRes.data || []).filter((m) => isExcludedFromBitProspect(m.full_name));
+  // Lo de antes del regreso de alguien que volvió va a «Ex miembros del equipo», que tampoco tiene meta.
+  const ignored = [...(teamRes.data || []).filter((m) => isExcludedFromBitProspect(m.full_name)), { id: '__ex__', full_name: EX_LABEL }];
   const quotas = quotasRes.data || [];
   const previous = new Map((prevRes.data || []).map((q) => [q.team_member_id, q.target_meetings]));
-  const { members, unmatched } = computeProgress([...(scheduledRes.data || []), ...(realizedRes.data || [])], team, month, ignored);
+  const { members, unmatched } = computeProgress(tagFormerRecords([...(scheduledRes.data || []), ...(realizedRes.data || [])]), team, month, ignored);
 
   const rows = team
     .map((m) => {

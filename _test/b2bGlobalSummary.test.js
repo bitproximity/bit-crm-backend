@@ -33,11 +33,24 @@ const all = computeGlobalSummary(records, { today: '2026-11-22', from: 'all' });
 ok(all.period.from === '2025-05' && all.totals.meetings === 6, '«Todo»: desde la primera reunión registrada');
 
 const { isExcludedExecutive } = require('../src/utils/bitProspectTeam');
-ok(isExcludedExecutive('Martina') && isExcludedExecutive('martina villacreses') && isExcludedExecutive('MARTINA  Villacreses') && !isExcludedExecutive('Mariana') && !isExcludedExecutive('Sofía Pérez') && !isExcludedExecutive(''), 'Martina queda fuera del resumen escrita como sea; Mariana y Sofía no');
+ok(isExcludedExecutive('Diego') && isExcludedExecutive('diego  molina') && !isExcludedExecutive('Mariana') && !isExcludedExecutive('Sofía Pérez') && !isExcludedExecutive(''), 'un excluido queda fuera escrito como sea; Mariana y Sofía no');
+{
+  const { tagFormerRecords, isExcludedFromBitProspect, EX_LABEL } = require('../src/utils/bitProspectTeam');
+  ok(!isExcludedExecutive('Martina') && !isExcludedFromBitProspect('Martina Villacreses'), 'Martina volvió: vuelve a estar en el equipo (lista de ejecutivos y metas)');
+  const t = tagFormerRecords([
+    { id: 'old', executive: 'Martina', created_at: '2026-11-20T15:00:00Z', meeting_date: '2026-12-05' },
+    { id: 'edge', executive: 'Martina Villacreses', created_at: '2026-11-29T03:00:00Z' }, // 28/11 22:00 en Panamá → antes
+    { id: 'new', executive: 'martina', created_at: '2026-11-29T15:00:00Z' },
+    { id: 'sofia', executive: 'Sofía Pérez', created_at: '2026-10-01T15:00:00Z' },
+  ]);
+  const ex = (id) => t.find((r) => r.id === id).executive;
+  ok(ex('old') === EX_LABEL && ex('edge') === EX_LABEL && ex('new') === 'martina' && ex('sofia') === 'Sofía Pérez', 'sus reuniones de antes del regreso siguen en «Ex miembros del equipo»; solo las nuevas cuentan como suyas');
+  ok(isExcludedExecutive(EX_LABEL), '«Ex miembros del equipo» no tiene fila propia');
+}
 ok(isExcludedExecutive('Ana Espinel') && isExcludedExecutive('ana') && !isExcludedExecutive('Andrea Calderón'), 'Ana Espinel (eliminada) pasa a «Ex miembros del equipo»; Andrea no');
 
-// Martina: sin fila, pero sus reuniones siguen sumando a los totales y al reparto por marca.
-const h = computeGlobalSummary(records, { today: '2026-11-22', team: ['Sofía Pérez', 'Ana Espinel'], hideExecutive: isExcludedExecutive });
+// Un excluido (de ejemplo, Martina): sin fila, pero sus reuniones siguen sumando a los totales y al reparto por marca.
+const h = computeGlobalSummary(records, { today: '2026-11-22', team: ['Sofía Pérez', 'Ana Espinel'], hideExecutive: (n) => /martina/i.test(n || '') });
 ok(!h.executives.some((e) => /martina/i.test(e.name)), 'Martina no tiene fila en la tabla');
 ok(h.totals.meetings === 5 && h.month_totals['2026-11'] === 2 && h.by_brand.find((b) => b.name === 'Spoonity').count === 2, 'pero sus reuniones siguen en los totales del mes y en el reparto por marca');
 ok(h.totals.undated === 1 && h.executives.every((e) => e.undated === 0), 'su reunión sin fecha cuenta en el aviso general, no en una fila');
