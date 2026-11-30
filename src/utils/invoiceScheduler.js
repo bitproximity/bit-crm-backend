@@ -31,6 +31,11 @@ async function runOnce(label, fn) {
     } else {
       const diff = (result.discrepancies || []).length;
       console.log(`[invoice-scheduler] ${label}: +${result.created} nuevas, ${result.updated || 0} actualizadas, ${result.skipped} sin cambios${diff ? `, ${diff} diferencias con el origen` : ''}`);
+      // Detalle por cuenta: una cuenta que falla (login, API) no debe esconderse detrás del total.
+      for (const a of result.per_account || []) {
+        if (a.error) console.warn(`[invoice-scheduler] ${label} · ${a.account}: ERROR ${a.error}`);
+        else console.log(`[invoice-scheduler] ${label} · ${a.account}: +${a.created || 0} nuevas, ${a.skipped || 0} sin cambios`);
+      }
       const dg = result.diagnostic;
       if (dg && (dg.detail_fetches || dg.lines_saved)) console.log(`[invoice-scheduler] ${label}: detalle de productos — ${dg.detail_fetches || 0} documentos consultados, ${dg.lines_saved || 0} líneas guardadas`);
       if (result.created || result.updated || (dg && dg.lines_saved)) clearMemo(); // para que el Dashboard y las métricas vean el cambio al instante, no en 20 s
