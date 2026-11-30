@@ -8,6 +8,7 @@ const ACCOUNT_COUNTRY = {
   'Mario Colombia': 'Colombia',
   'Bit Colombia SAS': 'Colombia',
   'Bit Paraguay EAS': 'Paraguay',
+  'Bithub SRL': 'República Dominicana',
   'Bit México': 'México',
   'BitProximity LLC': 'Internacional (Stripe / LLC)',
 };

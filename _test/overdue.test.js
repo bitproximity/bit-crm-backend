@@ -37,6 +37,8 @@ const { buildRevenueBreakdown } = require('../src/utils/revenueBreakdown');
   ok(rb.total_usd === 250 && p['Bit WiFi'] === 75 && p['Bit Music'] === 125 && p['Sin detalle de productos'] === 50, 'cobrado por producto: reparte la factura entre sus líneas y separa lo que no tiene detalle');
   ok(c.Ecuador === 100 && c.Colombia === 100 && c.Guatemala === 50 && !('X' in c), 'cobrado por país: empresa vinculada primero, si no la empresa que facturó; anuladas fuera');
   ok(rb.detail_coverage_pct === 80, 'cobertura: % de lo cobrado que tiene detalle de productos');
+  const rd = buildRevenueBreakdown({ invoices: [{ id: 'h', status: 'pagada', paid_amount: 30, currency: 'USD', source_account: 'Bithub SRL' }], lines: [], products: [], companiesById: new Map(), converter: conv });
+  ok(rd.by_country[0].name === 'República Dominicana', 'Bithub SRL factura en República Dominicana (ya no sale «Sin país»)');
 }
 {
   const { productFromText } = require('../src/utils/revenueBreakdown');
