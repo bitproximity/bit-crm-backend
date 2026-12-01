@@ -15,4 +15,21 @@ function dateInTz(value = new Date(), tz = BUSINESS_TZ) {
 const todayInTz = (tz = BUSINESS_TZ) => dateInTz(new Date(), tz);
 const monthInTz = (tz = BUSINESS_TZ) => todayInTz(tz).slice(0, 7);
 
-module.exports = { BUSINESS_TZ, dateInTz, todayInTz, monthInTz };
+
+// Minutos que la zona del negocio está adelantada (+) o atrasada (−) respecto de UTC en ese instante.
+function tzOffsetMinutes(date, tz = BUSINESS_TZ) {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' })
+    .formatToParts(date).filter((p) => p.type !== 'literal').map((p) => [p.type, Number(p.value)]));
+  const asUtc = Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour % 24, parts.minute, parts.second);
+  return Math.round((asUtc - date.getTime()) / 60000);
+}
+
+// Instante (ISO, UTC) en que empezó el mes en curso en la zona del negocio: 1.º a las 00:00 en Panamá
+// = 05:00 UTC. Antes se usaba el mes del servidor (UTC) y, el último día del mes después de las 19:00,
+// «ganados este mes» ya contaba desde el mes siguiente (salía 0).
+function startOfMonthInTz(tz = BUSINESS_TZ, now = new Date()) {
+  const guess = new Date(`${dateInTz(now, tz).slice(0, 7)}-01T00:00:00Z`);
+  return new Date(guess.getTime() - tzOffsetMinutes(guess, tz) * 60000).toISOString();
+}
+
+module.exports = { BUSINESS_TZ, dateInTz, todayInTz, monthInTz, startOfMonthInTz };

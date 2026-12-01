@@ -504,7 +504,7 @@ function buildServer(teamMember) {
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     async ({ include_catalog } = {}) => {
-      const firstDay = new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString();
+      const firstDay = require('../utils/businessDate').startOfMonthInTz();
       const [{ count: openDeals }, { count: wonThisMonth }, { count: overdueTasks }, { data: valueRows }, { data: rates }] = await Promise.all([
         supabase.from('deals').select('*', { count: 'exact', head: true }).eq('status', 'abierto'),
         supabase.from('deals').select('*', { count: 'exact', head: true }).eq('status', 'ganado').gte('closed_at', firstDay),

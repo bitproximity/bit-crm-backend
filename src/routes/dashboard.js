@@ -149,8 +149,7 @@ async function buildDashboard(teamMember) {
 }
 
 function firstDayOfMonth() {
-  const d = new Date();
-  return new Date(d.getFullYear(), d.getMonth(), 1).toISOString();
+  return require('../utils/businessDate').startOfMonthInTz();
 }
 
 module.exports = router;
