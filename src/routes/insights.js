@@ -527,4 +527,37 @@ router.get('/dashboard', async (req, res) => {
   });
 });
 
+// GET /api/insights/lines?year=YYYY — cubo línea × país × mes × estado (cantidad y USD) para el tablero
+// «Por línea y país». Abiertos: por mes de creación; ganados y perdidos: por mes de cierre (hora Panamá).
+router.get('/lines', async (req, res) => {
+  const year = Number(req.query.year) || Number(todayInTzSafe().slice(0, 4));
+  const { lineOfDeal, LINES } = require('../utils/businessLines');
+  const { resolveDealCountry } = require('../utils/pipelineCountry');
+  const { dateInTz } = require('../utils/businessDate');
+  const [{ data: deals, error }, { data: rates }] = await Promise.all([
+    fetchAll(supabase.from('deals').select('id, value, currency, status, created_at, closed_at, product_line, companies(country), pipelines(name)')),
+    supabase.from('exchange_rates').select('*'),
+  ]);
+  if (error) return res.status(500).json({ error: error.message });
+  const conv = buildConverter(rates);
+  const cube = new Map();
+  for (const d of deals || []) {
+    const when = d.status === 'abierto' ? d.created_at : d.closed_at;
+    const month = when ? dateInTz(when).slice(0, 7) : null;
+    if (d.status !== 'abierto' && (!month || !month.startsWith(String(year)))) continue;
+    const line = lineOfDeal(d);
+    const country = resolveDealCountry(d.companies?.country, d.pipelines?.name);
+    const key = [line, country, d.status === 'abierto' ? 'abierto' : month, d.status].join('|');
+    const row = cube.get(key) || { line, country, month: d.status === 'abierto' ? null : month, status: d.status, count: 0, usd: 0 };
+    row.count += 1; row.usd += conv.toUsd(d.value, d.currency);
+    cube.set(key, row);
+  }
+  const rows = [...cube.values()].map((r) => ({ ...r, usd: Math.round(r.usd) }));
+  res.json({ year, lines: LINES, missing_rates: [...conv.missing], rows });
+});
+
+function todayInTzSafe() {
+  try { return require('../utils/businessDate').todayInTz(); } catch { return new Date().toISOString(); }
+}
+
 module.exports = router;

@@ -95,7 +95,7 @@ order by 1, 2, 3, 4;
 """
 
 APPLY = f"""-- 077 · APLICAR la reorganización de pipelines (corre 076 antes y revisa la vista previa).
--- Todo en una transacción: si algo falla, no cambia nada.
+-- Es UN solo bloque (do $$ … $$): si algo falla, no cambia nada. Se puede volver a correr sin duplicar.
 -- Qué hace:
 --   1) Crea el pipeline «Bit Proximity» con las mismas etapas que «Bit Colombia».
 --   2) Mueve cada trato al pipeline de su línea, a la etapa con el mismo nombre (si no hay, la primera).
@@ -105,8 +105,6 @@ APPLY = f"""-- 077 · APLICAR la reorganización de pipelines (corre 076 antes y
 --   4) Oculta WiFi Marketing y los pipelines por país que quedan vacíos (no se borran).
 --   Todo queda registrado en la tabla pipeline_reorg_log (sirve para deshacer).
 -- Bit Prospect (módulo de reuniones) no se toca.
-begin;
-
 create table if not exists pipeline_reorg_log (
   id bigserial primary key,
   run_at timestamptz not null default now(),
@@ -119,64 +117,70 @@ create table if not exists pipeline_reorg_log (
   old_value text, new_value text
 );
 
--- 1) Pipeline Bit Proximity
-insert into pipelines (name, position)
-select 'Bit Proximity', coalesce((select max(position) from pipelines), 0) + 1
-where not exists (select 1 from pipelines where name = 'Bit Proximity');
+do $$
+begin
+  -- 1) Pipeline Bit Proximity
+  insert into pipelines (name, position)
+  select 'Bit Proximity', coalesce((select max(position) from pipelines), 0) + 1
+  where not exists (select 1 from pipelines where name = 'Bit Proximity');
 
-insert into pipeline_stages (pipeline_id, name, position, color)
-select bp.id, s.name, s.position, s.color
-from pipelines bp
-join pipelines model on model.name = 'Bit Colombia'
-join pipeline_stages s on s.pipeline_id = model.id
-where bp.name = 'Bit Proximity'
-  and not exists (select 1 from pipeline_stages x where x.pipeline_id = bp.id);
+  insert into pipeline_stages (pipeline_id, name, position, color)
+  select bp.id, s.name, s.position, s.color
+  from pipelines bp
+  join pipelines model on model.name = 'Bit Colombia'
+  join pipeline_stages s on s.pipeline_id = model.id
+  where bp.name = 'Bit Proximity'
+    and not exists (select 1 from pipeline_stages x where x.pipeline_id = bp.id);
 
--- 2) y 3) Calcular el plan una vez (antes de mover nada) y guardarlo
-create temp table _plan on commit drop as
-with {CTE}
-select plan.*, tp.id as to_pipeline_id,
-       coalesce(
-         (select s.id from pipeline_stages s join pipeline_stages cur on cur.id = plan.stage_id
-           where s.pipeline_id = tp.id and lower(btrim(s.name)) = lower(btrim(cur.name)) limit 1),
-         (select s.id from pipeline_stages s where s.pipeline_id = tp.id order by s.position nulls last limit 1)
-       ) as to_stage_id
-from plan join pipelines tp on tp.name = plan.to_line
-where plan.to_line is not null and plan.to_line <> plan.from_pipeline;
+  -- 2) y 3) Calcular el plan una vez (antes de mover nada) y guardarlo
+  drop table if exists _plan;
+  create temp table _plan as
+  with {CTE}
+  select plan.*, tp.id as to_pipeline_id,
+         coalesce(
+           (select s.id from pipeline_stages s join pipeline_stages cur on cur.id = plan.stage_id
+             where s.pipeline_id = tp.id and lower(btrim(s.name)) = lower(btrim(cur.name)) limit 1),
+           (select s.id from pipeline_stages s where s.pipeline_id = tp.id order by s.position nulls last limit 1)
+         ) as to_stage_id
+  from plan join pipelines tp on tp.name = plan.to_line
+  where plan.to_line is not null and plan.to_line <> plan.from_pipeline;
 
-create temp table _country on commit drop as
-with {CTE}
-select * from country_plan;
+  drop table if exists _country;
+  create temp table _country as
+  with {CTE}
+  select * from country_plan;
 
-insert into pipeline_reorg_log (kind, deal_id, company_id, from_pipeline, to_pipeline, from_stage_id, to_stage_id, needs_review, detail)
-select 'trato', deal_id::text, company_id::text, from_pipeline, to_line, stage_id::text, to_stage_id::text, needs_review, coalesce(producto, '(sin producto)')
-from _plan;
+  insert into pipeline_reorg_log (kind, deal_id, company_id, from_pipeline, to_pipeline, from_stage_id, to_stage_id, needs_review, detail)
+  select 'trato', deal_id::text, company_id::text, from_pipeline, to_line, stage_id::text, to_stage_id::text, needs_review, coalesce(producto, '(sin producto)')
+  from _plan;
 
-update deals d
-set pipeline_id = p.to_pipeline_id, stage_id = p.to_stage_id, updated_at = now()
-from _plan p
-where d.id = p.deal_id and p.to_stage_id is not null;
+  update deals d
+  set pipeline_id = p.to_pipeline_id, stage_id = p.to_stage_id, updated_at = now()
+  from _plan p
+  where d.id = p.deal_id and p.to_stage_id is not null;
 
-insert into pipeline_reorg_log (kind, company_id, detail, old_value, new_value)
-select 'pais', c.company_id::text, c.fuente, null, c.country from _country c;
+  insert into pipeline_reorg_log (kind, company_id, detail, old_value, new_value)
+  select 'pais', c.company_id::text, c.fuente, null, c.country from _country c;
 
-update companies co set country = c.country
-from _country c
-where co.id = c.company_id and nullif(btrim(co.country), '') is null;
+  update companies co set country = c.country
+  from _country c
+  where co.id = c.company_id and nullif(btrim(co.country), '') is null;
 
--- 4) Ocultar los pipelines que quedaron vacíos
-insert into pipeline_reorg_log (kind, from_pipeline, detail)
-select 'pipeline', p.name, 'ocultado (vacío)'
-from pipelines p
-where p.name in ({', '.join(q(x) for x in ['WiFi Marketing'] + ALL_COUNTRY_PIPES)})
-  and not p.is_hidden
-  and not exists (select 1 from deals d where d.pipeline_id = p.id);
+  -- 4) Ocultar los pipelines que quedaron vacíos
+  insert into pipeline_reorg_log (kind, from_pipeline, detail)
+  select 'pipeline', p.name, 'ocultado (vacío)'
+  from pipelines p
+  where p.name in ({', '.join(q(x) for x in ['WiFi Marketing'] + ALL_COUNTRY_PIPES)})
+    and not p.is_hidden
+    and not exists (select 1 from deals d where d.pipeline_id = p.id);
 
-update pipelines p set is_hidden = true
-where p.name in ({', '.join(q(x) for x in ['WiFi Marketing'] + ALL_COUNTRY_PIPES)})
-  and not exists (select 1 from deals d where d.pipeline_id = p.id);
+  update pipelines p set is_hidden = true
+  where p.name in ({', '.join(q(x) for x in ['WiFi Marketing'] + ALL_COUNTRY_PIPES)})
+    and not exists (select 1 from deals d where d.pipeline_id = p.id);
 
-commit;
+  drop table if exists _plan;
+  drop table if exists _country;
+end $$;
 
 -- Verificación: tratos por pipeline después del cambio, y lo registrado en esta corrida.
 select 'tratos_por_pipeline' as que, p.name as pipeline, case when p.is_hidden then 'oculto' else 'visible' end as estado, count(d.id)::int as cantidad
