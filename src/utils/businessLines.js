@@ -22,4 +22,30 @@ function lineOfDeal(deal) {
   return byProduct || 'Sin línea';
 }
 
-module.exports = { LINES, PRODUCT_LINE, lineOfDeal };
+// Producto de una factura (nombres de revenueBreakdown.productFromText) → línea. Bit Prospect y equipos
+// genéricos no son una de las cinco líneas.
+const INVOICE_PRODUCT_LINE = {
+  'bit wifi': 'Bit WiFi', 'bit music': 'Bit Music', 'bit signage': 'Bit Signage',
+  'cartelería digital (neomedia)': 'Neomedia', 'neomedia': 'Neomedia',
+  'whatsapp marketing': 'Bit Proximity', 'whatsapp': 'Bit Proximity', 'email marketing': 'Bit Proximity',
+  'comisiones y servicios profesionales': 'Bit Proximity', 'bit prospect': 'Bit Prospect',
+};
+const lineOfInvoiceProduct = (name) => INVOICE_PRODUCT_LINE[String(name || '').trim().toLowerCase()] || BY_PRODUCT.get(String(name || '').trim().toLowerCase()) || null;
+
+// Línea de una factura: la del trato al que está vinculada; si no tiene trato, la del producto con más peso
+// en sus líneas de detalle. Si no se puede saber, «Sin línea».
+function lineOfInvoice(invoice, { dealsById, linesByInvoice, productFromText, catalog }) {
+  const deal = invoice.deal_id && dealsById?.get(invoice.deal_id);
+  if (deal) { const l = lineOfDeal(deal); if (l !== 'Sin línea') return l; }
+  const weights = new Map();
+  for (const li of linesByInvoice?.get(invoice.id) || []) {
+    const prod = productFromText ? productFromText(li.description || '', catalog || []) : null;
+    const line = lineOfInvoiceProduct(prod);
+    if (!line) continue;
+    weights.set(line, (weights.get(line) || 0) + Math.abs(Number(li.quantity || 1) * Number(li.unit_price || 0)) + 0.001);
+  }
+  const best = [...weights.entries()].sort((a, b) => b[1] - a[1])[0];
+  return best ? best[0] : 'Sin línea';
+}
+
+module.exports = { LINES, PRODUCT_LINE, lineOfDeal, lineOfInvoice, lineOfInvoiceProduct };

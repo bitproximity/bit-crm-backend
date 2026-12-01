@@ -28,24 +28,48 @@ router.post('/weekly-digest/send', async (req, res) => {
 });
 
 // GET /api/finance — métricas del CEO, todo en USD (ventas, facturado, cobranza, líderes, velocidad, conciliación).
+// GET /api/finance?line=Bit WiFi — métricas del CEO, todo en USD. Con `line` (una de las cinco líneas) se filtra
+// todo: tratos por su pipeline y facturas por su trato o, sin trato, por el producto de su detalle.
 router.get('/', async (req, res) => {
   try {
-    const body = await memo('finance', 20000, async () => {
+    const { LINES, lineOfDeal, lineOfInvoice } = require('../utils/businessLines');
+    const line = LINES.find((l) => l.toLowerCase() === String(req.query.line || '').trim().toLowerCase()) || null;
+    const base = await memo('finance:data', 20000, async () => {
       const today = todayInTz();
       const oneYearAgo = dateInTz(new Date(Date.now() - 400 * 86400000));
-      const [inv, pay, dls, rates, data] = await Promise.all([
+      const [inv, pay, dls, rates, data, lines, prods] = await Promise.all([
         fetchAll(supabase.from('invoices').select('id, invoice_number, client_name, company_id, deal_id, total, paid_amount, currency, status, issue_date, due_date, source_account, companies(name)')),
         fetchAll(supabase.from('invoice_payments').select('invoice_id, amount, paid_at').gte('paid_at', `${oneYearAgo}T00:00:00Z`)),
-        fetchAll(supabase.from('deals').select('id, title, value, currency, status, company_id, created_at, closed_at, product_line, pipelines(name), companies(country)').eq('status', 'ganado')),
+        fetchAll(supabase.from('deals').select('id, title, value, currency, status, company_id, created_at, closed_at, product_line, pipelines(name), companies(country)')),
         supabase.from('exchange_rates').select('*'),
         loadData(),
+        fetchAll(supabase.from('invoice_line_items').select('id, invoice_id, description, quantity, unit_price')),
+        supabase.from('products').select('id, name'),
       ]);
-      const failed = [inv, pay, dls].find((r) => r.error);
+      const failed = [inv, pay, dls, lines].find((r) => r.error);
       if (failed) throw new Error(failed.error.message);
       const reconciliation = buildReconciliation({ ...data, year: today.slice(0, 4) });
-      return computeFinance({ invoices: inv.data || [], payments: pay.data || [], deals: dls.data || [], rates: rates.data || [], today, reconciliation });
+      // Línea de cada factura (una vez por carga)
+      const { productFromText } = require('../utils/revenueBreakdown');
+      const catalog = (prods.data || []).map((p) => ({ name: p.name, key: String(p.name || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase() })).filter((p) => p.key.length >= 4);
+      const dealsById = new Map((dls.data || []).map((d) => [d.id, d]));
+      const linesByInvoice = new Map();
+      for (const l of lines.data || []) { if (!linesByInvoice.has(l.invoice_id)) linesByInvoice.set(l.invoice_id, []); linesByInvoice.get(l.invoice_id).push(l); }
+      const invoices = (inv.data || []).map((i) => ({ ...i, line: lineOfInvoice(i, { dealsById, linesByInvoice, productFromText, catalog }) }));
+      return { today, invoices, payments: pay.data || [], deals: dls.data || [], rates: rates.data || [], reconciliation };
     });
-    res.json(body);
+    const pick = (arr, fn) => (line ? arr.filter(fn) : arr);
+    const invoices = pick(base.invoices, (i) => i.line === line);
+    const ids = new Set(invoices.map((i) => i.id));
+    const body = computeFinance({
+      invoices,
+      payments: pick(base.payments, (p) => ids.has(p.invoice_id)),
+      deals: pick(base.deals.filter((d) => d.status === 'ganado'), (d) => lineOfDeal(d) === line),
+      rates: base.rates, today: base.today,
+      reconciliation: line ? null : base.reconciliation,
+    });
+    const unassigned = base.invoices.filter((i) => i.line === 'Sin línea' && String(i.issue_date || '').startsWith(base.today.slice(0, 4)));
+    res.json({ ...body, filter: { line, lines: LINES, invoices_without_line_ytd: unassigned.length } });
   } catch (err) {
     res.status(500).json({ error: `No se pudieron calcular las métricas financieras: ${err.message}` });
   }

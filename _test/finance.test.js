@@ -205,6 +205,12 @@ const srv = app.listen(0, async () => {
   ok(r.status === 200 && r.json.totals.invoices_unlinked === 5 && r.json.totals.auto_linkable === 2, 'GET /api/finance/reconciliation responde la conciliación');
   r = await call('GET', '/api/finance');
   ok(r.status === 200 && r.json.collections && r.json.sales && r.json.rates && r.json.reconciliation.invoices_total === 6, 'GET /api/finance responde las métricas del CEO con la conciliación incluida');
+  const all = r.json;
+  r = await call('GET', '/api/finance?line=Bit%20WiFi');
+  ok(r.status === 200 && r.json.filter.line === 'Bit WiFi' && r.json.billing.facturado_ytd_usd === 2000 && r.json.sales.won_count_ytd === all.sales.won_count_ytd && r.json.filter.invoices_without_line_ytd === 6, 'filtro por línea (Bit WiFi): solo la factura vinculada a un trato de Bit WiFi; las que no tienen línea se cuentan aparte');
+  ok(all.billing.facturado_ytd_usd > r.json.billing.facturado_ytd_usd && all.filter.line === null, 'sin filtro: todas las líneas');
+  r = await call('GET', '/api/finance?line=Bit%20Music');
+  ok(r.status === 200 && r.json.billing.facturado_ytd_usd === 0 && r.json.sales.won_count_ytd === 0, 'una línea sin datos da 0 (antes el filtro no cambiaba nada)');
 
   r = await call('POST', '/api/finance/auto-link', { dry_run: true }, 'outbound'); ok(r.status === 403, 'solo el admin puede vincular automáticamente');
   r = await call('POST', '/api/finance/auto-link', { dry_run: true });

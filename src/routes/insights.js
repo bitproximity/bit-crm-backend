@@ -204,13 +204,14 @@ router.get('/dashboard', async (req, res) => {
   const prevYearStart = `${year - 1}-01-01T00:00:00.000Z`;
   const prevYearEnd = `${year}-01-01T00:00:00.000Z`;
 
-  const { data: pipelines } = await supabase.from('pipelines').select('id, name');
+  const { data: pipelines } = await supabase.from('pipelines').select('*');
   const pipelineNameById = Object.fromEntries((pipelines || []).map((p) => [p.id, p.name]));
   // Si hay un pipeline_id filtrado, la lista de pipelines que se le devuelve al frontend
   // (para la leyenda de colores del gráfico) debe reflejar solo ese filtro — antes siempre
   // devolvía los 12 pipelines completos aunque el gráfico solo tuviera datos de uno, lo que
   // hacía que la leyenda mostrara 12 colores sin sentido cuando ya se había filtrado a 1.
-  const visiblePipelines = pipeline_id ? (pipelines || []).filter((p) => p.id === pipeline_id) : pipelines || [];
+  // Leyenda: solo los pipelines visibles (las cinco líneas), sin los ocultos que ya no tienen tratos.
+  const visiblePipelines = (pipeline_id ? (pipelines || []).filter((p) => p.id === pipeline_id) : (pipelines || []).filter((p) => !p.is_hidden)).map((p) => ({ id: p.id, name: p.name }));
 
   const BASE_COLS = 'id, value, currency, pipeline_id, company_id, stage_id, status, probability, billing_frequency, hardware_type, product_line, created_at, closed_at, lost_reason, facturacion, companies(country), pipelines(name)';
   const buildDealsQuery = (cols) => {
