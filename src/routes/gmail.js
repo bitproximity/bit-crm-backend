@@ -8,6 +8,7 @@ const { memo } = require('../utils/memo');
 const PUBLIC_APP_URL = process.env.PUBLIC_APP_URL || 'https://crm.bitproximity.com';
 
 const router = express.Router();
+const { primaryFirst } = require('../utils/googleConnections');
 
 // GET /api/gmail/connect — devuelve la URL de consentimiento de Google
 router.get('/connect', requireAuth, (req, res) => {
@@ -79,16 +80,29 @@ router.use(requireAuth);
 router.get('/status', async (req, res) => {
   const { data, error } = await supabase
     .from('gmail_connections')
-    .select('email')
+    .select('*')
     .eq('team_member_id', req.teamMember.id)
     .order('id', { ascending: true });
 
   if (error) return res.status(500).json({ error: error.message });
 
-  const connections = data || [];
+  // La principal primero (la que sincroniza el calendario); sin tokens en la respuesta.
+  const connections = primaryFirst(data).map((c, i) => ({ email: c.email, primary: i === 0 }));
   // Se mantienen "connected"/"email" (la primera cuenta conectada) por compatibilidad con
   // quien todavía lea la respuesta vieja, y se agrega "connections" con todas.
   res.json({ connected: connections.length > 0, email: connections[0]?.email || null, connections });
+});
+
+// POST /api/gmail/primary/:email — elige qué cuenta conectada es la principal (sincroniza el calendario)
+router.post('/primary/:email', async (req, res) => {
+  const email = decodeURIComponent(req.params.email);
+  const { data: mine } = await supabase.from('gmail_connections').select('email').eq('team_member_id', req.teamMember.id);
+  if (!(mine || []).some((c) => c.email === email)) return res.status(404).json({ error: 'Esa cuenta no está conectada a tu perfil.' });
+  const off = await supabase.from('gmail_connections').update({ is_primary: false }).eq('team_member_id', req.teamMember.id);
+  if (off.error) return res.status(500).json({ error: /is_primary/.test(off.error.message) ? 'Falta correr el script SQL 074 (cuenta principal).' : off.error.message });
+  const on = await supabase.from('gmail_connections').update({ is_primary: true }).eq('team_member_id', req.teamMember.id).eq('email', email);
+  if (on.error) return res.status(500).json({ error: on.error.message });
+  res.json({ ok: true, primary: email });
 });
 
 // DELETE /api/gmail/disconnect/:email — desconecta una cuenta puntual (antes solo había una)
