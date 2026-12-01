@@ -13,6 +13,11 @@ begin
       notes = replace(notes, 'Importado de Alegra (BitProximity LLC)', 'Importado de Alegra (Mario Colombia)')
   where external_source = 'alegra:1' and source_account = 'BitProximity LLC';
 
+  -- La base no admite dos etapas con la misma posición ni por un instante: primero se corren
+  -- todas a posiciones temporales (1000+) y después se ponen en su lugar.
+  update pipeline_stages s set position = s.position + 1000
+  from pipelines p where p.id = s.pipeline_id and p.name = 'Bit WiFi';
+
   update pipeline_stages s
   set position = o.pos
   from pipelines p,
