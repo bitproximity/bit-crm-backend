@@ -228,10 +228,18 @@ function alegraStatus(inv) {
   return 'pagada';
 }
 
+// La cuenta 1 de Alegra es de Mario Ramos como persona natural en Colombia («Mario Colombia»), no de
+// BitProximity LLC (esa factura solo por Stripe). Antes, sin ALEGRA_ACCOUNT_NAME, se rotulaba «BitProximity LLC»
+// y lo cobrado en Colombia salía como internacional. Aunque la variable diga «BitProximity LLC», se corrige.
+function alegraAccount1Name() {
+  const name = canonicalAccountName(process.env.ALEGRA_ACCOUNT_NAME || 'Mario Colombia');
+  return name === 'BitProximity LLC' ? 'Mario Colombia' : name;
+}
+
 function alegraAccountsFromEnv() {
   const accounts = [];
   if (process.env.ALEGRA_EMAIL && process.env.ALEGRA_TOKEN) {
-    accounts.push({ index: 1, email: process.env.ALEGRA_EMAIL, token: process.env.ALEGRA_TOKEN, name: canonicalAccountName(process.env.ALEGRA_ACCOUNT_NAME || 'BitProximity LLC') });
+    accounts.push({ index: 1, email: process.env.ALEGRA_EMAIL, token: process.env.ALEGRA_TOKEN, name: alegraAccount1Name() });
   }
   if (process.env.ALEGRA_EMAIL_2 && process.env.ALEGRA_TOKEN_2) {
     accounts.push({ index: 2, email: process.env.ALEGRA_EMAIL_2, token: process.env.ALEGRA_TOKEN_2, name: canonicalAccountName(process.env.ALEGRA_ACCOUNT_NAME_2 || 'Cuenta 2') });
@@ -332,4 +340,4 @@ router.get('/status', (req, res) => res.json(syncStatus.get()));
 module.exports = router;
 module.exports.syncStripe = syncStripe;
 module.exports.syncAlegra = syncAlegra;
-module.exports._test = { alegraStatus, stripeStatus, alignExisting, chargeStatus };
+module.exports._test = { alegraStatus, stripeStatus, alignExisting, chargeStatus, alegraAccount1Name };
