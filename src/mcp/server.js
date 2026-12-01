@@ -20,6 +20,8 @@ function errorResult(message) {
 async function resolvePipelineAndStage(pipelineName, stageName) {
   const { data: pipeline } = await supabase.from('pipelines').select('*, pipeline_stages(*)').ilike('name', pipelineName).maybeSingle();
   if (!pipeline) return { error: `No encontré un embudo llamado "${pipelineName}". Usa bitcrm_list_pipelines para ver los nombres exactos.` };
+  // Los pipelines por país y WiFi Marketing se ocultaron al pasar a un pipeline por línea (30/11/2026).
+  if (pipeline.is_hidden) return { error: `El embudo "${pipeline.name}" está oculto: los tratos van al pipeline de su línea (Bit Proximity, Bit Music, Bit WiFi, Bit Signage o Neomedia) y el país sale de la empresa.` };
   let stage = null;
   if (stageName) {
     stage = pipeline.pipeline_stages.find((s) => s.name.toLowerCase() === stageName.toLowerCase());
@@ -531,15 +533,15 @@ function buildServer(teamMember) {
     'bitcrm_list_pipelines',
     {
       title: 'Listar embudos y sus etapas',
-      description: 'Lista todos los embudos (pipelines) de Bit CRM con el nombre exacto de sus etapas — útil antes de crear o mover un trato.',
+      description: 'Lista los embudos (pipelines) visibles de Bit CRM con el nombre exacto de sus etapas — útil antes de crear o mover un trato. Hay uno por línea (Bit Proximity, Bit Music, Bit WiFi, Bit Signage, Neomedia); el país es de la empresa.',
       inputSchema: {},
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     async () => {
-      const { data, error } = await supabase.from('pipelines').select('name, position, pipeline_stages(name, position)').order('position', { nullsFirst: false }).order('name');
+      const { data, error } = await supabase.from('pipelines').select('name, position, is_hidden, pipeline_stages(name, position)').order('position', { nullsFirst: false }).order('name');
       if (error) return errorResult(error.message);
       return textResult({
-        pipelines: data.map((p) => ({ name: p.name, stages: p.pipeline_stages.sort((a, b) => a.position - b.position).map((s) => s.name) })),
+        pipelines: data.filter((p) => !p.is_hidden).map((p) => ({ name: p.name, stages: p.pipeline_stages.sort((a, b) => a.position - b.position).map((s) => s.name) })),
       });
     }
   );
