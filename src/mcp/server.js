@@ -21,7 +21,7 @@ async function resolvePipelineAndStage(pipelineName, stageName) {
   const { data: pipeline } = await supabase.from('pipelines').select('*, pipeline_stages(*)').ilike('name', pipelineName).maybeSingle();
   if (!pipeline) return { error: `No encontré un embudo llamado "${pipelineName}". Usa bitcrm_list_pipelines para ver los nombres exactos.` };
   // Los pipelines por país y WiFi Marketing se ocultaron al pasar a un pipeline por línea (30/11/2026).
-  if (pipeline.is_hidden) return { error: `El embudo "${pipeline.name}" está oculto: los tratos van al pipeline de su línea (Bit Proximity, Bit Music, Bit WiFi, Bit Signage o Neomedia) y el país sale de la empresa.` };
+  if (pipeline.is_hidden) return { error: `El embudo "${pipeline.name}" está oculto: los tratos van al pipeline de su línea (Bit Proximity, Bit Music, Bit WiFi, Bit Signage, Neomedia, Bit Agents o Bit Ads) y el país sale de la empresa.` };
   let stage = null;
   if (stageName) {
     stage = pipeline.pipeline_stages.find((s) => s.name.toLowerCase() === stageName.toLowerCase());
@@ -533,7 +533,7 @@ function buildServer(teamMember) {
     'bitcrm_list_pipelines',
     {
       title: 'Listar embudos y sus etapas',
-      description: 'Lista los embudos (pipelines) visibles de Bit CRM con el nombre exacto de sus etapas — útil antes de crear o mover un trato. Hay uno por línea (Bit Proximity, Bit Music, Bit WiFi, Bit Signage, Neomedia); el país es de la empresa.',
+      description: 'Lista los embudos (pipelines) visibles de Bit CRM con el nombre exacto de sus etapas — útil antes de crear o mover un trato. Hay uno por línea (Bit Proximity, Bit Music, Bit WiFi, Bit Signage, Neomedia, Bit Agents, Bit Ads); el país es de la empresa.',
       inputSchema: {},
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },

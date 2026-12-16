@@ -1,7 +1,7 @@
-// Líneas de negocio (una por pipeline desde la reorganización del 30/11/2026): Bit Proximity, Bit Music,
+// Líneas de negocio (una por pipeline desde la reorganización del 30/11/2026; Bit Agents y Bit Ads se sumaron el 16/12): Bit Proximity, Bit Music,
 // Bit WiFi, Bit Signage y Neomedia. El país es un dato de la empresa, no del pipeline.
 // Mismo mapa de productos que los scripts 076/077 — si se cambia uno, cambiar el otro.
-const LINES = ['Bit Proximity', 'Bit Music', 'Bit WiFi', 'Bit Signage', 'Neomedia'];
+const LINES = ['Bit Proximity', 'Bit Music', 'Bit WiFi', 'Bit Signage', 'Neomedia', 'Bit Agents', 'Bit Ads'];
 const PRODUCT_LINE = {
   'Bit WiFi': ['bit wifi', 'venta de routers'],
   'Bit Music': ['bit music', 'tivi- music', 'tivi music', 'tivi-music', 'venta de equipos android'],
