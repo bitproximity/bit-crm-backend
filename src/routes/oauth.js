@@ -2,6 +2,7 @@ const express = require('express');
 const cors = require('cors');
 const crypto = require('crypto');
 const supabase = require('../config/supabase');
+const { isAllowedRedirect, escapeHtml } = require('../utils/oauthRedirect');
 
 const router = express.Router();
 
@@ -51,7 +52,7 @@ router.get('/.well-known/oauth-authorization-server', (req, res) => {
     grant_types_supported: ['authorization_code', 'refresh_token'],
     code_challenge_methods_supported: ['S256'],
     token_endpoint_auth_methods_supported: ['none'],
-    scopes_supported: ['mcp'],
+    scopes_supported: ['mcp', 'offline_access'],
   });
 });
 
@@ -82,12 +83,15 @@ router.get('/oauth/authorize', (req, res) => {
   if (response_type !== 'code' || !redirect_uri || !code_challenge) {
     return res.status(400).send('Parámetros de OAuth inválidos.');
   }
+  if (!isAllowedRedirect(redirect_uri)) {
+    return res.status(400).send('Dirección de retorno no permitida: este conector solo se conecta con Claude, ChatGPT y Grok.');
+  }
 
   res.send(`<!doctype html>
 <html lang="es">
 <head>
 <meta charset="utf-8" />
-<title>Conectar Bit CRM con Claude</title>
+<title>Conectar Bit CRM</title>
 <style>
   body { font-family: -apple-system, sans-serif; background: #0d0d14; color: #f2f2f7; display: flex; align-items: center; justify-content: center; height: 100vh; margin: 0; }
   form { background: #16161f; border: 1px solid #2a2a38; border-radius: 16px; padding: 32px; width: 340px; }
@@ -104,9 +108,9 @@ router.get('/oauth/authorize', (req, res) => {
     <p>Pega tu API key de Bit CRM (Configuración → Claude / MCP → Generar API key).</p>
     ${req.query.error ? `<div class="error">API key inválida o revocada. Intenta de nuevo.</div>` : ''}
     <input type="text" name="api_key" placeholder="bitcrm_mcp_..." required autofocus />
-    <input type="hidden" name="redirect_uri" value="${redirect_uri}" />
-    <input type="hidden" name="state" value="${state || ''}" />
-    <input type="hidden" name="code_challenge" value="${code_challenge}" />
+    <input type="hidden" name="redirect_uri" value="${escapeHtml(redirect_uri)}" />
+    <input type="hidden" name="state" value="${escapeHtml(state || '')}" />
+    <input type="hidden" name="code_challenge" value="${escapeHtml(code_challenge)}" />
     <button type="submit">Conectar</button>
   </form>
 </body>
@@ -115,6 +119,10 @@ router.get('/oauth/authorize', (req, res) => {
 
 router.post('/oauth/authorize', async (req, res) => {
   const { api_key, redirect_uri, state, code_challenge } = req.body;
+
+  if (!isAllowedRedirect(redirect_uri)) {
+    return res.status(400).send('Dirección de retorno no permitida.');
+  }
 
   if (!api_key || !api_key.startsWith('bitcrm_mcp_')) {
     return res.redirect(`/oauth/authorize?${new URLSearchParams({ redirect_uri, state: state || '', code_challenge, response_type: 'code', error: '1' })}`);
@@ -144,7 +152,7 @@ router.post('/oauth/authorize', async (req, res) => {
 // ── Intercambio de código por token: el "access_token" es la misma API key ──
 router.post('/oauth/token', (req, res) => {
   const body = { ...req.query, ...req.body };
-  const { grant_type, code, code_verifier, refresh_token } = body;
+  const { grant_type, code, code_verifier, refresh_token, redirect_uri } = body;
 
   if (grant_type === 'refresh_token') {
     // La API key no expira, así que el "refresh" simplemente reconfirma el mismo token.
@@ -168,6 +176,11 @@ router.post('/oauth/token', (req, res) => {
     if (!code_verifier || sha256Base64Url(code_verifier) !== entry.codeChallenge) {
       return res.status(400).json({ error: 'invalid_grant', error_description: 'PKCE inválido.' });
     }
+  }
+
+  if (redirect_uri && entry.redirectUri && redirect_uri !== entry.redirectUri) {
+    authCodes.delete(code);
+    return res.status(400).json({ error: 'invalid_grant', error_description: 'redirect_uri no coincide.' });
   }
 
   authCodes.delete(code);
