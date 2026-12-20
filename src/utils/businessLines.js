@@ -28,7 +28,7 @@ const INVOICE_PRODUCT_LINE = {
   'bit wifi': 'Bit WiFi', 'bit music': 'Bit Music', 'bit signage': 'Bit Signage',
   'cartelería digital (neomedia)': 'Neomedia', 'neomedia': 'Neomedia',
   'whatsapp marketing': 'Bit Proximity', 'whatsapp': 'Bit Proximity', 'email marketing': 'Bit Proximity',
-  'comisiones y servicios profesionales': 'Bit Proximity', 'bit prospect': 'Bit Prospect',
+  'comisiones y servicios profesionales': 'Bit Proximity', 'bit prospect': 'Bit Prospect', 'bit agents': 'Bit Agents',
 };
 const lineOfInvoiceProduct = (name) => INVOICE_PRODUCT_LINE[String(name || '').trim().toLowerCase()] || BY_PRODUCT.get(String(name || '').trim().toLowerCase()) || null;
 

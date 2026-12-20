@@ -37,8 +37,10 @@ function productFromText(text, catalogNames) {
   if (/music|musica|radio|audio/.test(t)) return 'Bit Music';
   if (/signage|cartel|pantalla|screen/.test(t)) return 'Bit Signage';
   if (/prospec|reunion|citas|appointment|lead/.test(t)) return 'Bit Prospect';
-  if (/router|equipo|access point|hardware|antena/.test(t)) return 'Equipos (hardware)';
-  if (/comision|servicios? profesional|consultor|asesor/.test(t)) return 'Comisiones y servicios profesionales';
+  if (/router|equipo|access point|hardware|antena|grandstream|\bgwn\s?\d|adaptador|\bpoe\b|^envio\b/.test(t)) return 'Equipos (hardware)';
+  if (/meetings? hunters?/.test(t)) return 'Bit Prospect';
+  if (/modelo ia|bot pre|conversaciones ia|agente/.test(t)) return 'Bit Agents';
+  if (/comision|servicios? profesional|consultor|asesor|fotograf/.test(t)) return 'Comisiones y servicios profesionales';
   return null;
 }
 

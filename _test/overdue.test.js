@@ -45,6 +45,11 @@ const { buildRevenueBreakdown } = require('../src/utils/revenueBreakdown');
   const cat = [{ name: 'Servicio de prospección', key: 'servicio de prospeccion' }];
   ok(productFromText('Servicios profesionales — Servicio de prospección mes de agosto', cat) === 'Bit Prospect', '«Servicio de prospección» del catálogo se agrupa como Bit Prospect');
   ok(productFromText('Fee mensual Social WiFi — Portal Cautivo (42 aps)', []) === 'Bit WiFi' && productFromText('Comisiones', []) === 'Comisiones y servicios profesionales', 'Social WiFi → Bit WiFi; Comisiones → servicios profesionales');
+  ok(productFromText('Grandstream GWN 7605', []) === 'Equipos (hardware)' && productFromText('Adaptador POE Grandstream', []) === 'Equipos (hardware)' && productFromText('Envío', []) === 'Equipos (hardware)', 'Grandstream, adaptador POE y envío → Equipos (hardware)');
+  ok(productFromText('Servicio de fotografías', []) === 'Comisiones y servicios profesionales', 'fotografías → servicios profesionales');
+  ok(productFromText('Fee mensual Meetings Hunters', []) === 'Bit Prospect', 'Meetings Hunters → Bit Prospect');
+  ok(['Setup Modelo IA', 'Bot Pre atención', 'Conversaciones IA'].every((d) => productFromText(d, []) === 'Bit Agents'), 'Setup modelo IA, bot y conversaciones IA → Bit Agents');
+  ok(productFromText('Licencia Light Chat', []) === null, 'lo ambiguo sigue sin clasificar (no se adivina)');
 }
 {
   const { sriXmlLines } = require('../src/utils/invoiceLines');
