@@ -15,6 +15,7 @@ function createFakeDb(seed = {}) {
       eq(c, v) { st.f.push((r) => r[c] === v); return a; }, neq(c, v) { st.f.push((r) => r[c] !== v); return a; },
       in(c, vs) { st.f.push((r) => vs.includes(r[c])); return a; },
       gte(c, v) { st.f.push((r) => r[c] != null && String(r[c]) >= v); return a; }, lt(c, v) { st.f.push((r) => r[c] != null && String(r[c]) < v); return a; },
+      lte(c, v) { st.f.push((r) => r[c] != null && String(r[c]) <= v); return a; },
       not(c, op, v) { if (op === 'is') st.f.push((r) => (v === null ? r[c] != null : r[c] !== v)); return a; },
       ilike(c, v) { const rx = new RegExp('^' + String(v).replace(/[.*+?^${}()|[\]]/g, '\\$&').replace(/\\\\([%_])/g, '\u0001$1').replace(/%/g, '.*').replace(/_/g, '.').replace(/\u0001(.)/g, '$1') + '$', 'i'); st.f.push((r) => rx.test(String(r[c] ?? ''))); return a; },
       or() { return a; }, is(c, v) { st.f.push((r) => (v === null ? r[c] == null : r[c] === v)); return a; },

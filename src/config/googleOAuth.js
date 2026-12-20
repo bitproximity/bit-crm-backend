@@ -10,6 +10,8 @@ function getOAuthClient() {
 
 const GMAIL_SCOPES = [
   'https://www.googleapis.com/auth/gmail.readonly',
+  // Motor de Prospección: enviar emails en frío desde la cuenta conectada (requiere reconectar Gmail una vez)
+  'https://www.googleapis.com/auth/gmail.send',
   'https://www.googleapis.com/auth/calendar.readonly',
   'https://www.googleapis.com/auth/calendar.events',
   'https://www.googleapis.com/auth/contacts.readonly',
