@@ -49,7 +49,7 @@ const { buildRevenueBreakdown } = require('../src/utils/revenueBreakdown');
   ok(productFromText('Servicio de fotografías', []) === 'Comisiones y servicios profesionales', 'fotografías → servicios profesionales');
   ok(productFromText('Fee mensual Meetings Hunters', []) === 'Bit Prospect', 'Meetings Hunters → Bit Prospect');
   ok(['Setup Modelo IA', 'Bot Pre atención', 'Conversaciones IA'].every((d) => productFromText(d, []) === 'Bit Agents'), 'Setup modelo IA, bot y conversaciones IA → Bit Agents');
-  ok(productFromText('Licencia Light Chat', []) === null, 'lo ambiguo sigue sin clasificar (no se adivina)');
+  ok(['Licencia Light Chat', 'Licencia Light IP', 'Configuración de nac activación de licencia', 'PBX Cloud Setup', 'Mensajes CA'].every((d) => productFromText(d, []) === 'WhatsApp'), 'licencias Light, NAC, PBX y Mensajes CA → servicio de WhatsApp');
 }
 {
   const { sriXmlLines } = require('../src/utils/invoiceLines');

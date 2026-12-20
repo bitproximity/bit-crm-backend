@@ -10,7 +10,7 @@ ok(lineOfDeal({ pipelines: { name: 'Bit Colombia' } }) === 'Sin línea' && lineO
   const { lineOfInvoice } = require('../src/utils/businessLines');
   const { productFromText } = require('../src/utils/revenueBreakdown');
   const dealsById = new Map([['d1', { pipelines: { name: 'Neomedia' } }]]);
-  const linesByInvoice = new Map([['i2', [{ description: 'Licencia WiFi Marketing mensual', quantity: 1, unit_price: 100 }, { description: 'Campaña Email', quantity: 1, unit_price: 20 }]], ['i3', [{ description: 'Licencia Light Chat', quantity: 1, unit_price: 500 }]]]);
+  const linesByInvoice = new Map([['i2', [{ description: 'Licencia WiFi Marketing mensual', quantity: 1, unit_price: 100 }, { description: 'Campaña Email', quantity: 1, unit_price: 20 }]], ['i3', [{ description: 'Reembolso de gastos', quantity: 1, unit_price: 500 }]]]);
   const ctx = { dealsById, linesByInvoice, productFromText, catalog: [] };
   ok(lineOfInvoice({ id: 'i1', deal_id: 'd1' }, ctx) === 'Neomedia', 'factura con trato: la línea del trato');
   ok(lineOfInvoice({ id: 'i2' }, ctx) === 'Bit WiFi', 'sin trato: la línea del producto con más peso en el detalle');

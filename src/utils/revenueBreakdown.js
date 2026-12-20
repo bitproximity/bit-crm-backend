@@ -32,6 +32,7 @@ function productFromText(text, catalogNames) {
   const hit = catalogNames.find((n) => n.key && t.includes(n.key));
   if (hit) return canonicalProduct(hit.name);
   if (/whatsapp/.test(t)) return 'WhatsApp Marketing';
+  if (/licencia light|\bnac\b|pbx cloud|mensajes ca\b/.test(t)) return 'WhatsApp';
   if (/e-?mail|mailing/.test(t)) return 'Email Marketing';
   if (/wi-?fi|wi fi|hotspot|internet/.test(t)) return 'Bit WiFi';
   if (/music|musica|radio|audio/.test(t)) return 'Bit Music';
