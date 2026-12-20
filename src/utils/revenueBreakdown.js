@@ -31,6 +31,7 @@ function productFromText(text, catalogNames) {
   if (!t) return null;
   const hit = catalogNames.find((n) => n.key && t.includes(n.key));
   if (hit) return canonicalProduct(hit.name);
+  if (/reembolsos? de gastos?/.test(t)) return 'Reembolsos de gastos';
   if (/whatsapp/.test(t)) return 'WhatsApp Marketing';
   if (/licencia light|\bnac\b|pbx cloud|mensajes ca\b/.test(t)) return 'WhatsApp';
   if (/e-?mail|mailing/.test(t)) return 'Email Marketing';
