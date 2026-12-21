@@ -84,6 +84,25 @@ function scoreLead(lead, brand) {
   return Math.min(100, s);
 }
 
+// ── Tope de Google Maps ──────────────────────────────────────────────────────
+// Cada búsqueda con teléfono/web es un evento «Text Search Enterprise»: Google regala 1.000 al mes
+// (se reinicia el día 1, hora del Pacífico). El motor corta en PLACES_MONTHLY_CAP (900 por defecto)
+// para no pagar nunca. Contador en crm_settings ('engine_places_usage').
+const PLACES_MONTHLY_CAP = () => Math.max(0, parseInt(process.env.PLACES_MONTHLY_CAP || '900', 10));
+const placesMonth = () => new Date(Date.now() - 8 * 3600000).toISOString().slice(0, 7); // mes en hora del Pacífico
+async function placesUsage() {
+  const { data } = await supabase.from('crm_settings').select('value').eq('key', 'engine_places_usage').maybeSingle();
+  const v = data?.value || {};
+  return { month: placesMonth(), used: v.month === placesMonth() ? Number(v.used) || 0 : 0, cap: PLACES_MONTHLY_CAP() };
+}
+async function reservePlacesCall() {
+  const u = await placesUsage();
+  if (u.used >= u.cap) {
+    throw Object.assign(new Error(`Google Maps llegó al tope gratis del mes (${u.used}/${u.cap} búsquedas). Se reactiva el día 1. Usa Apollo o Lusha mientras tanto.`), { status: 429 });
+  }
+  must(await supabase.from('crm_settings').upsert({ key: 'engine_places_usage', value: { month: u.month, used: u.used + 1 }, updated_at: new Date().toISOString() }, { onConflict: 'key' }));
+}
+
 // ── Configuración ────────────────────────────────────────────────────────────
 router.get('/config', async (req, res) => {
   try {
@@ -93,6 +112,7 @@ router.get('/config', async (req, res) => {
       me: { id: req.teamMember.id, name: req.teamMember.full_name || req.teamMember.email, email: req.teamMember.email, role: req.teamMember.role },
       canSpend: canSpend(req),
       sources: sources.sourcesStatus(),
+      placesUsage: await placesUsage().catch(() => null),
       gmail: connections,
       brands,
       statuses: STATUSES,
@@ -112,7 +132,7 @@ router.put('/brands', async (req, res) => {
       if (Array.isArray(out.cadence)) out.cadence = out.cadence.slice(0, 12).map((c) => ({ day: Math.max(0, Math.min(90, parseInt(c.day, 10) || 0)), channel: CHANNELS.includes(c.channel) ? c.channel : 'email', goal: String(c.goal || '').slice(0, 300) }));
       return out;
     });
-    must(await supabase.from('crm_settings').upsert({ key: 'engine_brands', value: { brands }, updated_at: new Date().toISOString() }));
+    must(await supabase.from('crm_settings').upsert({ key: 'engine_brands', value: { brands }, updated_at: new Date().toISOString() }, { onConflict: 'key' }));
     res.json({ brands: await loadBrands() });
   } catch (err) { fail(res, err); }
 });
@@ -149,7 +169,10 @@ router.post('/search', async (req, res) => {
     else if (source === 'lusha') {
       if (!canSpend(req)) return res.status(403).json({ error: 'La búsqueda en Lusha gasta créditos: solo admin.' });
       out = await sources.lusha({ ...filters, page: p });
-    } else if (source === 'places') out = await sources.places(filters);
+    } else if (source === 'places') {
+      await reservePlacesCall(); // tope mensual para no salir del cupo gratis de Google
+      out = await sources.places(filters);
+    }
     else return res.status(400).json({ error: 'Fuente desconocida (apollo, lusha o places).' });
     out.candidates.forEach((c) => { c.score = scoreLead(c, brand); });
     await annotate(out.candidates, brand.id);
@@ -542,5 +565,5 @@ router.get('/crm-lists', async (req, res) => {
   } catch (err) { fail(res, err); }
 });
 
-router._test = { scoreLead, pickLead, contactLinks, stepInfo, isMissingTable };
+router._test = { reservePlacesCall, placesUsage, scoreLead, pickLead, contactLinks, stepInfo, isMissingTable };
 module.exports = router;
