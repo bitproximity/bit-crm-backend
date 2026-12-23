@@ -20,4 +20,7 @@ const publicFormSubmitLimiter = rateLimit({ ...base, windowMs: 60 * 60 * 1000, l
 // Leer lo público (definición del formulario, reporte compartido): evita que se enumeren o raspen.
 const publicReadLimiter = rateLimit({ ...base, windowMs: 60 * 1000, limit: 120, keyGenerator: byIp, message: msg('Demasiadas peticiones. Intenta de nuevo en un minuto.') });
 
-module.exports = { apiLimiter, makeApiLimiter, publicFormSubmitLimiter, publicReadLimiter };
+// Asistente: cada mensaje consulta a la IA (cuesta); 40 mensajes cada 10 minutos por persona.
+const assistantLimiter = rateLimit({ ...base, windowMs: 10 * 60 * 1000, limit: 40, keyGenerator: byCaller, message: msg('Mucho ritmo con el asistente. Espera unos minutos e intenta de nuevo.') });
+
+module.exports = { assistantLimiter, apiLimiter, makeApiLimiter, publicFormSubmitLimiter, publicReadLimiter };

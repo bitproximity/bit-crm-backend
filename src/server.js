@@ -74,7 +74,7 @@ app.use((req, res, next) => {
 // lecturas que estaban en vuelo en ese momento no se guardan. Las búsquedas (POST pero de solo
 // lectura) no vacían nada. Si cambia un usuario, su rol/bloqueos o una API key, también se
 // olvida lo recordado de las sesiones, para que el cambio se aplique de inmediato.
-const READ_ONLY_POSTS = new Set(['/api/prospecting/search', '/api/prospeccion-tool/search', '/api/engine/search']);
+const READ_ONLY_POSTS = new Set(['/api/prospecting/search', '/api/prospeccion-tool/search', '/api/engine/search', '/api/assistant/chat']);
 const AUTH_AFFECTING = /^\/api\/(team|mcp-keys|role-permissions)/;
 app.use((req, res, next) => {
   const isWrite = req.method === 'POST' || req.method === 'PUT' || req.method === 'PATCH' || req.method === 'DELETE';
@@ -106,6 +106,7 @@ app.use('/api/enrichment', require('./routes/enrichment'));
 app.use('/api/prospecting', require('./routes/prospecting'));
 app.use('/api/prospeccion-tool', require('./routes/prospeccionTool'));
 app.use('/api/engine', require('./routes/engine'));
+app.use('/api/assistant', require('./routes/assistant'));
 app.use('/api/deals', require('./routes/deals'));
 app.use('/api/projects', require('./routes/projects'));
 app.use('/api/tasks', require('./routes/tasks'));
