@@ -68,5 +68,5 @@ const core = require('../src/assistant/core');
     callModel: async () => ({ stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 'q', name: 'bitcrm_list_pipelines', input: {} }] }) });
   ok(/demasiados pasos/.test(loop.reply), 'tope de pasos para no gastar de más');
 
-  ok(/Mario/.test(core.systemPrompt(member)) && /USD/.test(core.systemPrompt(member)), 'el prompt incluye la persona y la regla de USD');
+  ok(/Eres Bit/.test(core.systemPrompt(member)) && /Mario/.test(core.systemPrompt(member)) && /USD/.test(core.systemPrompt(member)), 'el prompt incluye la persona y la regla de USD');
 })().catch((e) => { console.log('FAIL excepción: ' + e.message); process.exitCode = 1; });
