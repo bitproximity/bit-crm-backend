@@ -1,4 +1,4 @@
--- 083 · Vincula a su empresa las facturas que no tienen (company_id nulo) por NOMBRE del cliente.
+-- 084 · Vincula a su empresa las facturas que no tienen (company_id nulo) por NOMBRE del cliente.
 --       Regla conservadora: solo si el nombre normalizado (sin tildes, mayúsculas, puntuación ni sufijos
 --       legales como SAS / S.A. / CIA LTDA / LLC / INC / SRL / S.A. DE C.V.) coincide con UNA sola empresa.
 --       Si hay 0 o 2+ coincidencias no se toca (queda en la lista de «sin coincidencia» de abajo).
