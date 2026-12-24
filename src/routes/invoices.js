@@ -9,6 +9,10 @@ const { buildConverter, round2 } = require('../utils/currency');
 const { escapeLike } = require('../utils/escape');
 const { buildReminder } = require('../utils/overdueReminder');
 const { withDefaultDueDate } = require('../utils/invoiceTerms');
+const { memo } = require('../utils/memo');
+
+// Tasas de cambio: casi nunca cambian en el día; se recuerdan 5 min (toda escritura vacía la caché igualmente).
+const loadRates = () => memo('invoices:rates', 5 * 60 * 1000, async () => (await supabase.from('exchange_rates').select('*')).data || []);
 
 const router = express.Router();
 router.use(requireAuth);
@@ -64,15 +68,19 @@ router.get('/', async (req, res) => {
   const start = Number(offset) || 0;
   query = query.range(start, start + 999);
 
-  const [{ data, error }, { data: rates }] = await Promise.all([query, supabase.from('exchange_rates').select('*')]);
-  if (error) return res.status(500).json({ error: error.message });
-  const conv = buildConverter(rates);
-  res.json(data.map((inv) => withUsd(withOverdueFlag(inv), conv)));
+  // Lista de 1000 facturas con 3 relaciones: tardaba ~3 s. Se recuerda 15 s por consulta (cualquier escritura la vacía).
+  // Un error NO se guarda: se lanza para que la siguiente petición reintente.
+  const body = await memo(`invoices:list:${req.originalUrl}`, 15000, async () => {
+    const [{ data, error }, rates] = await Promise.all([query, loadRates()]);
+    if (error) { const e = new Error(error.message); e.status = 500; throw e; }
+    const conv = buildConverter(rates);
+    return data.map((inv) => withUsd(withOverdueFlag(inv), conv));
+  });
+  res.json(body);
 });
 
 // GET /api/invoices/summary — totales para las tarjetas de resumen
-router.get('/summary', async (req, res) => {
-  const { year, month, source_account } = req.query;
+async function buildSummary({ year, month, source_account }) {
   let invoicesQuery = supabase.from('invoices').select('total, paid_amount, status, due_date, issue_date, currency, source_account, client_name');
   if (source_account) invoicesQuery = invoicesQuery.eq('source_account', source_account);
   if (month) {
@@ -83,11 +91,8 @@ router.get('/summary', async (req, res) => {
     invoicesQuery = invoicesQuery.gte('issue_date', `${year}-01-01`).lt('issue_date', `${Number(year) + 1}-01-01`);
   }
 
-  const [{ data, error }, { data: rates }] = await Promise.all([
-    fetchAll(invoicesQuery),
-    supabase.from('exchange_rates').select('*'),
-  ]);
-  if (error) return res.status(500).json({ error: error.message });
+  const [{ data, error }, rates] = await Promise.all([fetchAll(invoicesQuery), loadRates()]);
+  if (error) { const e = new Error(error.message); e.status = 500; throw e; }
 
   // Todo se convierte a USD antes de sumar — antes se sumaban montos de monedas distintas
   // (USD + COP) directo, lo que daba un total sin sentido real.
@@ -163,7 +168,13 @@ router.get('/summary', async (req, res) => {
   summary.missing_rates = [...conv.missing];   // monedas con facturas pero sin tasa de cambio (no se suman)
   summary.rates_updated_at = conv.updatedAt;
 
-  res.json(summary);
+  return summary;
+}
+
+// Las tarjetas de Facturación recorren todas las facturas (~2 s): se recuerda 15 s por filtro; toda escritura la vacía.
+router.get('/summary', async (req, res) => {
+  const { year, month, source_account } = req.query;
+  res.json(await memo(`invoices:summary:${year || ''}:${month || ''}:${source_account || ''}`, 15000, () => buildSummary({ year, month, source_account })));
 });
 
 // GET /api/invoices/:id — factura completa con líneas y pagos

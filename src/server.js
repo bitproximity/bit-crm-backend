@@ -152,6 +152,20 @@ const MCP_ROLES = ['admin', 'operaciones'];
 app.post('/mcp', mcpAuth, async (req, res) => {
   if (!MCP_ROLES.includes(req.teamMember?.role)) return res.status(403).json({ error: 'El acceso MCP está disponible solo para administración y operaciones.' });
   try {
+    // Claude.ai a veces manda una versión del protocolo MCP más nueva que la del servidor y el SDK responde 400
+    // («Unsupported protocol version»). Eso dejaba el conector fallando de forma intermitente. Si la versión no se
+    // conoce, se ignora la cabecera (el estándar manda asumir la versión base) en vez de rechazar la petición.
+    const { SUPPORTED_PROTOCOL_VERSIONS } = require('@modelcontextprotocol/sdk/types.js');
+    const askedVersion = req.headers['mcp-protocol-version'];
+    if (askedVersion && !SUPPORTED_PROTOCOL_VERSIONS.includes(askedVersion)) {
+      console.warn(`[mcp] versión de protocolo no soportada «${String(askedVersion).slice(0, 20)}»: se ignora la cabecera`);
+      delete req.headers['mcp-protocol-version'];
+      // El SDK arma la petición desde las cabeceras crudas, así que también se quitan de ahí.
+      for (let i = req.rawHeaders.length - 2; i >= 0; i -= 2) if (req.rawHeaders[i].toLowerCase() === 'mcp-protocol-version') req.rawHeaders.splice(i, 2);
+    }
+    res.on('finish', () => {
+      if (res.statusCode >= 400 && res.statusCode !== 401) console.warn(`[mcp] respondió ${res.statusCode} (método ${req.body?.method || '?'}, versión ${String(askedVersion || '-').slice(0, 20)})`);
+    });
     const server = buildServer(req.teamMember);
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     res.on('close', () => transport.close());

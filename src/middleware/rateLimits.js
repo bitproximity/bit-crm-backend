@@ -23,4 +23,7 @@ const publicReadLimiter = rateLimit({ ...base, windowMs: 60 * 1000, limit: 120, 
 // Asistente: cada mensaje consulta a la IA (cuesta); 40 mensajes cada 10 minutos por persona.
 const assistantLimiter = rateLimit({ ...base, windowMs: 10 * 60 * 1000, limit: 40, keyGenerator: byCaller, message: msg('Mucho ritmo con el asistente. Espera unos minutos e intenta de nuevo.') });
 
-module.exports = { assistantLimiter, apiLimiter, makeApiLimiter, publicFormSubmitLimiter, publicReadLimiter };
+// Pantalla de acceso OAuth del MCP (/oauth/*): recibe API keys, así que se frena por IP para que nadie pruebe claves a ciegas.
+const oauthLimiter = rateLimit({ ...base, windowMs: 10 * 60 * 1000, limit: 60, keyGenerator: byIp, message: msg('Demasiados intentos. Espera unos minutos e intenta de nuevo.') });
+
+module.exports = { oauthLimiter, assistantLimiter, apiLimiter, makeApiLimiter, publicFormSubmitLimiter, publicReadLimiter };

@@ -3,8 +3,10 @@ const cors = require('cors');
 const crypto = require('crypto');
 const supabase = require('../config/supabase');
 const { isAllowedRedirect, escapeHtml } = require('../utils/oauthRedirect');
+const { oauthLimiter } = require('../middleware/rateLimits');
 
 const router = express.Router();
+router.use('/oauth', oauthLimiter);
 
 // Estos endpoints los llama Claude.ai directo desde el navegador al conectar
 // el conector — necesitan CORS abierto, SOLO en estas rutas (no en el resto de
@@ -141,6 +143,9 @@ router.post('/oauth/authorize', async (req, res) => {
   }
 
   const code = crypto.randomBytes(24).toString('hex');
+  // Tope de códigos pendientes: sin esto, un script podía llenar la memoria pidiendo códigos sin canjearlos.
+  for (const [k, v] of authCodes) if (v.expiresAt < Date.now()) authCodes.delete(k);
+  if (authCodes.size > 1000) authCodes.delete(authCodes.keys().next().value);
   authCodes.set(code, { apiKey: api_key, codeChallenge: code_challenge, redirectUri: redirect_uri, expiresAt: Date.now() + AUTH_CODE_TTL_MS });
 
   const url = new URL(redirect_uri);
