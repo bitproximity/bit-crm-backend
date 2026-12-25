@@ -158,3 +158,15 @@ const srv = app.listen(0, async () => {
   srv.close();
 });
 
+
+// Apollo: la industria va como etiquetas de organización (q_keywords con "restaurantes" daba 0)
+{
+  const assert = require('assert');
+  const { industryTags } = require('../src/engine/sources');
+  const t = industryTags('Restaurantes, Cafeterías');
+  assert.ok(t.includes('restaurantes') && t.includes('restaurants'), 'restaurantes → restaurants');
+  assert.ok(t.includes('cafe'), 'cafeterías (con tilde) → cafe');
+  assert.deepStrictEqual(industryTags(''), []);
+  assert.deepStrictEqual(industryTags('fintech'), ['fintech']);
+  console.log('ok  industryTags traduce industria a etiquetas de Apollo');
+}

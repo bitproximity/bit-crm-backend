@@ -23,6 +23,32 @@ function domainOf(url) {
   } catch { return null; }
 }
 
+// Apollo indexa la industria de la empresa en etiquetas (mayormente en inglés). q_keywords busca
+// en nombre/cargo/empresa y con "restaurantes" devolvía 0; las etiquetas de organización sí filtran
+// por industria. Se manda el término tal cual + su equivalente en inglés.
+const INDUSTRY_EN = {
+  restaurantes: ['restaurants', 'food & beverages'], restaurante: ['restaurants', 'food & beverages'],
+  cafeterias: ['cafe', 'coffee'], cafeteria: ['cafe', 'coffee'], cafes: ['cafe', 'coffee'],
+  retail: ['retail'], tiendas: ['retail'], comercio: ['retail'],
+  hoteles: ['hospitality', 'hotels'], hotel: ['hospitality', 'hotels'], hoteleria: ['hospitality'],
+  gimnasios: ['fitness', 'gyms', 'health, wellness & fitness'], gimnasio: ['fitness', 'gyms'],
+  supermercados: ['supermarkets', 'grocery'], supermercado: ['supermarkets', 'grocery'],
+  farmacias: ['pharmacy'], 'centros comerciales': ['shopping centers', 'shopping malls'],
+  bancos: ['banking'], clinicas: ['hospital & health care'], universidades: ['higher education'],
+  colegios: ['education'], inmobiliarias: ['real estate'], concesionarios: ['automotive'],
+};
+function industryTags(keywords) {
+  const out = new Set();
+  for (const raw of splitList(keywords)) {
+    const k = raw.trim().toLowerCase();
+    if (!k) continue;
+    out.add(k);
+    const norm = k.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    (INDUSTRY_EN[norm] || []).forEach((t) => out.add(t));
+  }
+  return [...out].slice(0, 20);
+}
+
 // ── Apollo ──────────────────────────────────────────────────────────────────
 async function apollo({ titles, country, keywords, domains, sizes, page = 1 }) {
   const key = process.env.APOLLO_API_KEY;
@@ -33,7 +59,8 @@ async function apollo({ titles, country, keywords, domains, sizes, page = 1 }) {
   const body = { per_page: PAGE_SIZE, page };
   if (t.length) body.person_titles = t;
   if (country) body.person_locations = [country];
-  if (keywords) body.q_keywords = String(keywords).slice(0, 200);
+  const tags = industryTags(keywords);
+  if (tags.length) body.q_organization_keyword_tags = tags;
   if (d.length) body.q_organization_domains_list = d.slice(0, 50);
   const ranges = cleanRanges(sizes);
   if (ranges.length) body.organization_num_employees_ranges = ranges;
@@ -237,4 +264,5 @@ function sourcesStatus() {
   };
 }
 
-module.exports = { apollo, lusha, places, revealApollo, revealLusha, sourcesStatus, domainOf, SourceError, PAGE_SIZE };
+module.exports = {
+  industryTags, apollo, lusha, places, revealApollo, revealLusha, sourcesStatus, domainOf, SourceError, PAGE_SIZE };
