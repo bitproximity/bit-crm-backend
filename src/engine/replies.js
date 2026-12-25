@@ -5,11 +5,14 @@
 //    la secuencia y la respuesta queda en el historial (y como actividad en el CRM si ya está allí).
 //  · Si llegó un rebote (mailer-daemon/postmaster) → se anota, se quita el email malo del lead y la
 //    secuencia sigue por WhatsApp/LinkedIn.
+// Quien responde y no estaba en el CRM entra solo (empresa + contacto + trato en etapa «respondió»).
 // Corre sola cada 15 minutos (startEngineRepliesScheduler) y también a demanda desde el panel.
 
 const { google } = require('googleapis');
 const supabase = require('../config/supabase');
 const { getOAuthClient } = require('../config/googleOAuth');
+const { loadBrands } = require('./brandsStore');
+const crm = require('./crmSync');
 
 const ACTIVE = ['nuevo', 'en_secuencia'];
 const LOOKBACK_DAYS = 45;
@@ -38,14 +41,15 @@ async function inspectThread(gmail, threadId, ourEmail, sentAtMs) {
   return null;
 }
 
-async function checkReplies({ teamMemberId } = {}) {
+async function checkReplies({ teamMemberId, autoCrm = true } = {}) {
+  let brands = null;
   const since = new Date(Date.now() - LOOKBACK_DAYS * 86400000).toISOString();
   let q = supabase.from('engine_touches').select('id, lead_id, meta, created_at, team_member_id, subject').eq('kind', 'sent').eq('channel', 'email').gte('created_at', since).order('created_at', { ascending: false }).limit(1000);
   if (teamMemberId) q = q.eq('team_member_id', teamMemberId);
   const { data: touches, error } = await q;
   if (error) throw error;
   const withThread = (touches || []).filter((t) => t.meta?.thread_id && t.meta?.from);
-  if (!withThread.length) return { checked: 0, replies: 0, bounces: 0, errors: 0 };
+  if (!withThread.length) return { checked: 0, replies: 0, bounces: 0, errors: 0, toCrm: 0 };
 
   const leadIds = [...new Set(withThread.map((t) => t.lead_id))];
   const { data: leads } = await supabase.from('engine_leads').select('*').in('id', leadIds).in('status', ACTIVE);
@@ -64,7 +68,7 @@ async function checkReplies({ teamMemberId } = {}) {
     return clientCache.get(k);
   };
 
-  const out = { checked: 0, replies: 0, bounces: 0, errors: 0 };
+  const out = { checked: 0, replies: 0, bounces: 0, errors: 0, toCrm: 0 };
   const done = new Set();
   for (const t of todo) {
     if (done.has(t.lead_id)) continue;
@@ -89,6 +93,17 @@ async function checkReplies({ teamMemberId } = {}) {
       out.replies++;
       await supabase.from('engine_touches').insert({ lead_id: lead.id, channel: 'email', kind: 'reply', subject: found.message.subject || null, body: found.message.snippet, meta: { gmail_id: found.message.id, thread_id: t.meta.thread_id, from: found.message.from, at: found.message.at }, team_member_id: t.team_member_id });
       await supabase.from('engine_leads').update({ status: 'respondio', next_touch_at: null, updated_at: now }).eq('id', lead.id);
+      // Quien responde entra solo al CRM: empresa + contacto + trato en la etapa de «respondió», a nombre de quien envió.
+      if (!lead.crm_deal_id && autoCrm) {
+        try {
+          const brand = (brands ||= await loadBrands()).find((b) => b.id === lead.brand);
+          if (brand) {
+            const pushed = await crm.pushToCrm({ lead: { ...lead, status: 'respondio' }, brand, teamMemberId: t.team_member_id, stageHint: 'respondio' });
+            Object.assign(lead, { crm_contact_id: pushed.contactId, crm_deal_id: pushed.dealId, crm_company_id: pushed.companyId });
+            if (pushed.dealId) out.toCrm++;
+          }
+        } catch (e) { console.warn('[engine-replies] pasar al CRM:', e.message); }
+      }
       if (lead.crm_contact_id || lead.crm_deal_id) {
         await supabase.from('activities').insert({
           type: 'email', title: `Respondió el email en frío${found.message.subject ? ` — ${found.message.subject}` : ''}`.slice(0, 250),

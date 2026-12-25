@@ -240,10 +240,13 @@ async function places({ query, city, country, pageToken, minRating, minReviews }
 }
 
 // ── Revelar email/teléfono de una persona (gasta créditos) ──────────────────
-async function revealApollo(lead) {
+// webhookUrl: si viene, Apollo busca además el teléfono móvil y lo manda después a esa URL
+// (8 créditos si lo encuentra). Ver src/routes/engineHooks.js.
+async function revealApollo(lead, { webhookUrl } = {}) {
   const key = process.env.APOLLO_API_KEY;
   if (!key) throw new SourceError('Falta APOLLO_API_KEY en Railway.');
   const params = new URLSearchParams({ reveal_personal_emails: 'false' });
+  if (webhookUrl) { params.set('reveal_phone_number', 'true'); params.set('webhook_url', webhookUrl); }
   const id = String(lead.source_key || '').startsWith('apollo:') ? lead.source_key.slice(7) : null;
   if (id) params.set('id', id);
   else {
@@ -262,6 +265,7 @@ async function revealApollo(lead) {
   return {
     email: p.email && !/email_not_unlocked|domain\.com$/i.test(p.email) ? p.email : null,
     phone: p.phone_numbers?.[0]?.sanitized_number || null,
+    phone_pending: !!webhookUrl,
     last_name: p.last_name || null,
     linkedin_url: p.linkedin_url || null,
     title: p.title || null,

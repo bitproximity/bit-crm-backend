@@ -53,14 +53,7 @@ function limited(id, max = 60) {
 }
 
 // ── Marcas ───────────────────────────────────────────────────────────────────
-async function loadBrands() {
-  const { data } = await supabase.from('crm_settings').select('value').eq('key', 'engine_brands').maybeSingle();
-  const saved = Array.isArray(data?.value?.brands) ? data.value.brands : [];
-  return DEFAULT_BRANDS.map((def) => {
-    const s = saved.find((b) => b && b.id === def.id) || {};
-    return { ...def, ...s, sender: { ...def.sender, ...(s.sender || {}) }, cadence: Array.isArray(s.cadence) && s.cadence.length ? s.cadence : def.cadence };
-  });
-}
+const { loadBrands } = require('../engine/brandsStore');
 async function brandOf(id) {
   const b = (await loadBrands()).find((x) => x.id === id);
   if (!b) throw Object.assign(new Error(`Marca desconocida: ${id}`), { status: 400 });
@@ -70,6 +63,9 @@ async function brandOf(id) {
 // Encaje 0-100 con motivos (src/engine/scoring.js)
 const { scoreLead, scoreDetail } = require('../engine/scoring');
 const replies = require('../engine/replies');
+const crm = require('../engine/crmSync');
+const apolloUsage = require('../engine/apolloUsage');
+const { phoneHookUrl } = require('./engineHooks');
 
 // ── Tope de Google Maps ──────────────────────────────────────────────────────
 // Cada búsqueda con teléfono/web es un evento «Text Search Enterprise»: Google regala 1.000 al mes
@@ -101,6 +97,7 @@ router.get('/config', async (req, res) => {
       sources: sources.sourcesStatus(),
       placesUsage: await placesUsage().catch(() => null),
       lushaUsage: canSpend(req) ? await sources.lushaUsage().catch(() => null) : null,
+      apolloUsage: await apolloUsage.get().catch(() => null),
       gmail: connections,
       brands,
       statuses: STATUSES,
@@ -163,10 +160,12 @@ router.post('/search', async (req, res) => {
     }
     else return res.status(400).json({ error: 'Fuente desconocida (apollo, lusha o places).' });
     await annotate(out.candidates, brand.id);
+    await crm.matchCrmContacts(out.candidates).catch((e) => console.warn('[engine] contactos CRM:', e.message));
     const ctx = { titles: filters.titles, keywords: filters.keywords || filters.query };
     out.candidates.forEach((c) => { const d = scoreDetail(c, brand, ctx); c.score = d.score; c.score_reasons = d.reasons; });
     out.candidates.sort((a, b) => b.score - a.score);
-    out.known = out.candidates.filter((c) => c.in_engine || c.crm_company_id).length;
+    out.known = out.candidates.filter((c) => c.in_engine || c.crm_company_id || c.crm_contact_id).length;
+    out.knownContacts = out.candidates.filter((c) => c.in_engine || c.crm_contact_id).length;
     if (source === 'lusha') out.lushaUsage = await sources.lushaUsage().catch(() => null);
     res.json({ ...out, page: p });
   } catch (err) { fail(res, err); }
@@ -186,6 +185,7 @@ router.post('/leads/:id/decision-makers', async (req, res) => {
       c.website = c.website || lead.website; c.company_name = c.company_name || lead.company_name;
     });
     await annotate(out.candidates, brand.id);
+    await crm.matchCrmContacts(out.candidates).catch(() => {});
     out.candidates.forEach((c) => { const d = scoreDetail(c, brand, {}); c.score = d.score; c.score_reasons = d.reasons; });
     out.candidates.sort((a, b) => b.score - a.score);
     res.json(out);
@@ -265,9 +265,14 @@ router.get('/leads', async (req, res) => {
 
 router.get('/leads/:id', async (req, res) => {
   try {
-    const lead = must(await supabase.from('engine_leads').select('*').eq('id', req.params.id).single());
+    let lead = must(await supabase.from('engine_leads').select('*').eq('id', req.params.id).single());
+    if (lead.crm_deal_id) {
+      const r = await crm.syncFromCrm({ leadIds: [lead.id] }).catch(() => ({ changed: 0 }));
+      if (r.changed) lead = must(await supabase.from('engine_leads').select('*').eq('id', lead.id).single());
+    }
+    const crmDeal = await crm.dealInfo(lead.crm_deal_id).catch(() => null);
     const touches = must(await supabase.from('engine_touches').select('*').eq('lead_id', lead.id).order('created_at', { ascending: false }).limit(100));
-    res.json({ lead, touches });
+    res.json({ lead, touches, crmDeal });
   } catch (err) { fail(res, err); }
 });
 
@@ -304,7 +309,9 @@ router.post('/leads/:id/reveal', async (req, res) => {
     const lead = must(await supabase.from('engine_leads').select('*').eq('id', req.params.id).single());
     if (!lead.first_name) return res.status(400).json({ error: 'Solo se pueden revelar personas (este lead es un negocio). Busca primero a sus decisores.' });
     const provider = req.body?.provider || (lead.source === 'lusha' ? 'lusha' : 'apollo');
-    const found = provider === 'lusha' ? await sources.revealLusha(lead) : await sources.revealApollo(lead);
+    const withPhone = provider === 'apollo' && req.body?.withPhone === true && !lead.phone;
+    const found = provider === 'lusha' ? await sources.revealLusha(lead) : await sources.revealApollo(lead, { webhookUrl: withPhone ? phoneHookUrl(lead.id) : null });
+    if (provider === 'apollo') await apolloUsage.add({ lookups: 1, emails: found.email && !lead.email ? 1 : 0 }).catch(() => {});
     const patch = { updated_at: new Date().toISOString() };
     if (found.email && !lead.email) patch.email = found.email.toLowerCase();
     if (found.phone && !lead.phone) patch.phone = found.phone;
@@ -315,7 +322,7 @@ router.post('/leads/:id/reveal', async (req, res) => {
     // Mantiene el puntaje de la búsqueda y le suma lo que aportan los datos nuevos.
     patch.score = Math.max(0, Math.min(100, (lead.score ?? scoreLead(lead, brand)) + scoreLead({ ...lead, ...patch }, brand) - scoreLead(lead, brand)));
     const updated = must(await supabase.from('engine_leads').update(patch).eq('id', lead.id).select('*').single());
-    res.json({ lead: updated, found: { email: !!found.email, phone: !!found.phone }, provider });
+    res.json({ lead: updated, found: { email: !!found.email, phone: !!found.phone, phonePending: !!found.phone_pending && !found.phone }, provider });
   } catch (err) { fail(res, err); }
 });
 
@@ -474,59 +481,19 @@ router.get('/stats', async (req, res) => {
 // ── Pasar al CRM ─────────────────────────────────────────────────────────────
 router.post('/leads/:id/push-crm', async (req, res) => {
   try {
-    const tm = req.teamMember;
     const lead = must(await supabase.from('engine_leads').select('*').eq('id', req.params.id).single());
     const brand = await brandOf(lead.brand);
-    const out = { companyId: lead.crm_company_id, contactId: lead.crm_contact_id, dealId: lead.crm_deal_id, created: [] };
-
-    // Empresa
-    if (!out.companyId && lead.company_name) {
-      const map = await loadCompanyMap();
-      const norm = normalizeCompanyName(lead.company_name);
-      out.companyId = map.get(norm) || null;
-      if (!out.companyId) {
-        const co = must(await supabase.from('companies').insert({ name: cleanName(lead.company_name), country: lead.country || null, industry: lead.industry || null, phone: lead.first_name ? null : lead.phone || null, owner_id: tm.id }).select('id').single());
-        out.companyId = co.id; out.created.push('empresa');
-        await logAudit('company', co.id, 'created', tm.id, { via: 'motor_prospeccion' });
-      }
-    }
-    // Contacto (solo si el lead es una persona)
-    if (!out.contactId && lead.first_name) {
-      let q = supabase.from('contacts').select('id').limit(1);
-      q = lead.email ? q.ilike('email', lead.email) : q.ilike('first_name', lead.first_name).eq('company_id', out.companyId);
-      const existing = must(await q);
-      if (existing.length) out.contactId = existing[0].id;
-      else {
-        const c = must(await supabase.from('contacts').insert({
-          first_name: cleanName(lead.first_name), last_name: lead.last_name && !String(lead.last_name).includes('*') ? cleanName(lead.last_name) : null,
-          email: lead.email || null, phone: lead.phone || null, position: lead.title || null, country: lead.country || null,
-          linkedin_url: lead.linkedin_url || null, company_id: out.companyId, owner_id: tm.id, enrichment_source: lead.source,
-        }).select('id').single());
-        out.contactId = c.id; out.created.push('contacto');
-        await logAudit('contact', c.id, 'created', tm.id, { via: 'motor_prospeccion' });
-      }
-    }
-    // Trato
-    const pipelineId = req.body?.pipelineId || brand.pipelineId;
-    if (!out.dealId && req.body?.createDeal !== false && pipelineId) {
-      const p = must(await supabase.from('pipelines').select('id, name, pipeline_stages(id, name, position)').eq('id', pipelineId).single());
-      const stages = (p.pipeline_stages || []).sort((a, b) => a.position - b.position);
-      const stage = stages.find((s) => s.id === (req.body?.stageId || brand.stageId)) || stages[0];
-      if (!stage) return res.status(400).json({ error: 'Ese embudo no tiene etapas.' });
-      const d = must(await supabase.from('deals').insert({
-        title: `${lead.company_name || [lead.first_name, lead.last_name].filter(Boolean).join(' ')} | ${brand.name}`.slice(0, 200),
-        value: Number(req.body?.value) || 0, currency: req.body?.currency || 'USD', status: 'abierto',
-        pipeline_id: p.id, stage_id: stage.id, contact_id: out.contactId || null, company_id: out.companyId || null, owner_id: tm.id,
-      }).select('id').single());
-      out.dealId = d.id; out.created.push('trato');
-      await logAudit('deal', d.id, 'created', tm.id, { via: 'motor_prospeccion', brand: brand.id });
-    }
-    const patch = { crm_company_id: out.companyId, crm_contact_id: out.contactId, crm_deal_id: out.dealId, updated_at: new Date().toISOString() };
-    if (out.dealId && ACTIVE.includes(lead.status)) patch.status = 'reunion';
-    const updated = must(await supabase.from('engine_leads').update(patch).eq('id', lead.id).select('*').single());
-    await supabase.from('engine_touches').insert({ lead_id: lead.id, channel: 'nota', kind: 'note', body: `Pasado al CRM (${out.created.join(', ') || 'ya existía'})`, team_member_id: tm.id });
-    res.json({ lead: updated, ...out });
+    const out = await crm.pushToCrm({
+      lead, brand, teamMemberId: req.teamMember.id, pipelineId: req.body?.pipelineId, stageId: req.body?.stageId,
+      createDeal: req.body?.createDeal !== false, value: req.body?.value, currency: req.body?.currency,
+    });
+    if (out.noPipeline && req.body?.createDeal !== false) return res.status(400).json({ error: 'Esa marca no tiene embudo en el CRM: elige uno.' });
+    res.json(out);
   } catch (err) { fail(res, err); }
+});
+
+router.post('/sync-crm', async (req, res) => {
+  try { res.json(await crm.syncFromCrm()); } catch (err) { fail(res, err); }
 });
 
 // Importar contactos que ya están en el CRM (p. ej. una Lista) para trabajarlos con secuencia.
@@ -572,7 +539,9 @@ router.post('/leads/reveal-bulk', async (req, res) => {
       if (lead.email && lead.phone) { results.push({ id: lead.id, ok: true, skipped: true }); continue; }
       try {
         const provider = req.body?.provider || (lead.source === 'lusha' ? 'lusha' : 'apollo');
-        const found = provider === 'lusha' ? await sources.revealLusha(lead) : await sources.revealApollo(lead);
+        const withPhone = provider === 'apollo' && req.body?.withPhone === true && !lead.phone;
+        const found = provider === 'lusha' ? await sources.revealLusha(lead) : await sources.revealApollo(lead, { webhookUrl: withPhone ? phoneHookUrl(lead.id) : null });
+        if (provider === 'apollo') await apolloUsage.add({ lookups: 1, emails: found.email && !lead.email ? 1 : 0 }).catch(() => {});
         const patch = { updated_at: new Date().toISOString() };
         if (found.email && !lead.email) patch.email = found.email.toLowerCase();
         if (found.phone && !lead.phone) patch.phone = found.phone;
@@ -581,15 +550,16 @@ router.post('/leads/reveal-bulk', async (req, res) => {
         const brand = await brandOf(lead.brand);
         patch.score = Math.max(0, Math.min(100, (lead.score ?? 0) + scoreLead({ ...lead, ...patch }, brand) - scoreLead(lead, brand)));
         const updated = must(await supabase.from('engine_leads').update(patch).eq('id', lead.id).select('*').single());
-        results.push({ id: lead.id, ok: true, email: !!found.email, phone: !!found.phone, provider, lead: updated });
+        results.push({ id: lead.id, ok: true, email: !!found.email, phone: !!found.phone, phonePending: !!found.phone_pending && !found.phone, provider, lead: updated });
       } catch (err) {
         results.push({ id: lead.id, ok: false, error: err.message });
       }
     }
     res.json({
       results,
-      summary: { total: results.length, emails: results.filter((r) => r.email).length, phones: results.filter((r) => r.phone).length, failed: results.filter((r) => !r.ok).length },
+      summary: { total: results.length, emails: results.filter((r) => r.email).length, phones: results.filter((r) => r.phone).length, phonesPending: results.filter((r) => r.phonePending).length, failed: results.filter((r) => !r.ok).length },
       lushaUsage: await sources.lushaUsage().catch(() => null),
+      apolloUsage: await apolloUsage.get().catch(() => null),
     });
   } catch (err) { fail(res, err); }
 });

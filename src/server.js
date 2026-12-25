@@ -105,6 +105,7 @@ app.use('/api/settings', require('./routes/settings'));
 app.use('/api/enrichment', require('./routes/enrichment'));
 app.use('/api/prospecting', require('./routes/prospecting'));
 app.use('/api/prospeccion-tool', require('./routes/prospeccionTool'));
+app.use('/api/public/engine', require('./routes/engineHooks'));
 app.use('/api/engine', require('./routes/engine'));
 app.use('/api/assistant', require('./routes/assistant'));
 app.use('/api/deals', require('./routes/deals'));
@@ -199,3 +200,6 @@ startStaleRemindersScheduler();
 
 const { startEngineRepliesScheduler } = require('./engine/replies');
 startEngineRepliesScheduler();
+
+const { startEngineCrmSyncScheduler } = require('./engine/crmSync');
+startEngineCrmSyncScheduler();

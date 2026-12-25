@@ -99,25 +99,54 @@ function parseJson(text) {
   } catch { return null; }
 }
 
+const LINKEDIN_MAX = 280;
+
+// Recorta en el último final de frase que quepa (nunca a media palabra).
+function trimToLimit(text, max = LINKEDIN_MAX) {
+  const t = String(text || '').trim();
+  if (t.length <= max) return t;
+  const cut = t.slice(0, max);
+  const end = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('? '), cut.lastIndexOf('! '), cut.lastIndexOf('.\n'), cut.lastIndexOf('?\n'));
+  if (end > max * 0.5) return cut.slice(0, end + 1).trim();
+  const sp = cut.lastIndexOf(' ');
+  return `${cut.slice(0, sp > 0 ? sp : max - 1).replace(/[,;:\s]+$/, '')}…`;
+}
+
+async function callClaude(messages) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 45000);
+  const res = await fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    signal: ctrl.signal,
+    headers: { 'Content-Type': 'application/json', 'x-api-key': process.env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01' },
+    body: JSON.stringify({ model: MODEL, max_tokens: 900, temperature: 0.8, messages }),
+  }).finally(() => clearTimeout(timer));
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data?.error?.message || `Anthropic ${res.status}`);
+  return (data.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('');
+}
+
 async function generateMessage(opts) {
-  const { brand, lead, channel } = opts;
+  const { channel } = opts;
   if (!process.env.ANTHROPIC_API_KEY) return { ...fallbackMessage(opts), ai: false, reason: 'Falta ANTHROPIC_API_KEY' };
   try {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 45000);
-    const res = await fetch('https://api.anthropic.com/v1/messages', {
-      method: 'POST',
-      signal: ctrl.signal,
-      headers: { 'Content-Type': 'application/json', 'x-api-key': process.env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01' },
-      body: JSON.stringify({ model: MODEL, max_tokens: 900, temperature: 0.8, messages: [{ role: 'user', content: buildPrompt(opts) }] }),
-    }).finally(() => clearTimeout(timer));
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data?.error?.message || `Anthropic ${res.status}`);
-    const text = (data.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('');
+    const prompt = buildPrompt(opts);
+    const text = await callClaude([{ role: 'user', content: prompt }]);
     const parsed = parseJson(text);
     if (!parsed) throw new Error('Respuesta de IA sin JSON válido');
     if (channel !== 'email') parsed.subject = '';
-    if (channel === 'linkedin') parsed.body = parsed.body.slice(0, 300);
+    if (channel === 'linkedin' && parsed.body.length > LINKEDIN_MAX) {
+      // LinkedIn corta las notas de conexión en 300: se pide una versión corta y, si igual se pasa, se recorta en una frase completa.
+      try {
+        const again = parseJson(await callClaude([
+          { role: 'user', content: prompt },
+          { role: 'assistant', content: JSON.stringify(parsed) },
+          { role: 'user', content: `Tiene ${parsed.body.length} caracteres. Reescríbelo en MENOS de ${LINKEDIN_MAX - 20} caracteres, mismo tono y mismo pedido. Solo JSON.` },
+        ]));
+        if (again?.body) parsed.body = again.body;
+      } catch { /* se recorta abajo */ }
+      parsed.body = trimToLimit(parsed.body);
+    }
     return { ...parsed, ai: true, model: MODEL };
   } catch (err) {
     console.error('[engine/ai]', err.message);
@@ -125,4 +154,4 @@ async function generateMessage(opts) {
   }
 }
 
-module.exports = { generateMessage, buildPrompt, fallbackMessage, parseJson, MODEL };
+module.exports = { generateMessage, buildPrompt, fallbackMessage, parseJson, trimToLimit, LINKEDIN_MAX, MODEL };

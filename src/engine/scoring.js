@@ -94,7 +94,8 @@ function scoreDetail(lead, brand, ctx = {}) {
   }
   const ind = industryFit(lead, brand, ctx); s += ind.pts; if (ind.why) reasons.push(`${ind.why} +${ind.pts}`);
   const r = reach(lead); s += r.pts; if (r.why) reasons.push(`${r.why} +${r.pts}`);
-  if (lead.crm_company_id || ctx.inCrm) { s -= 15; reasons.push('empresa ya en el CRM −15'); }
+  if (lead.crm_contact_id) { s -= 25; reasons.push('contacto ya en el CRM −25'); }
+  else if (lead.crm_company_id || ctx.inCrm) { s -= 15; reasons.push('empresa ya en el CRM −15'); }
   return { score: Math.max(0, Math.min(100, Math.round(s))), reasons };
 }
 
