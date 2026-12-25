@@ -67,22 +67,9 @@ async function brandOf(id) {
   return b;
 }
 
-// Encaje 0-100 con la marca (heurística transparente, se muestra en la UI)
-function scoreLead(lead, brand) {
-  const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-  let s = 0;
-  if (lead.email) s += 20;
-  if (lead.phone) s += 15;
-  if (lead.linkedin_url) s += 10;
-  const title = norm(lead.title);
-  if (title && (brand.titles || []).some((t) => norm(t).split(' ').filter((w) => w.length > 3).some((w) => title.includes(w)))) s += 25;
-  else if (/gerente|director|head|manager|jefe|ceo|dueno|owner|chief/.test(title)) s += 15;
-  const ind = norm(`${lead.industry} ${lead.company_name}`);
-  if ((brand.industries || []).some((i) => norm(i).split(' ').some((w) => w.length > 4 && ind.includes(w.slice(0, -1))))) s += 20;
-  if (Number(lead.rating) >= 4) s += 5;
-  if (Number(lead.reviews) >= 200) s += 5;
-  return Math.min(100, s);
-}
+// Encaje 0-100 con motivos (src/engine/scoring.js)
+const { scoreLead, scoreDetail } = require('../engine/scoring');
+const replies = require('../engine/replies');
 
 // ── Tope de Google Maps ──────────────────────────────────────────────────────
 // Cada búsqueda con teléfono/web es un evento «Text Search Enterprise»: Google regala 1.000 al mes
@@ -113,6 +100,7 @@ router.get('/config', async (req, res) => {
       canSpend: canSpend(req),
       sources: sources.sourcesStatus(),
       placesUsage: await placesUsage().catch(() => null),
+      lushaUsage: canSpend(req) ? await sources.lushaUsage().catch(() => null) : null,
       gmail: connections,
       brands,
       statuses: STATUSES,
@@ -174,8 +162,12 @@ router.post('/search', async (req, res) => {
       out = await sources.places(filters);
     }
     else return res.status(400).json({ error: 'Fuente desconocida (apollo, lusha o places).' });
-    out.candidates.forEach((c) => { c.score = scoreLead(c, brand); });
     await annotate(out.candidates, brand.id);
+    const ctx = { titles: filters.titles, keywords: filters.keywords || filters.query };
+    out.candidates.forEach((c) => { const d = scoreDetail(c, brand, ctx); c.score = d.score; c.score_reasons = d.reasons; });
+    out.candidates.sort((a, b) => b.score - a.score);
+    out.known = out.candidates.filter((c) => c.in_engine || c.crm_company_id).length;
+    if (source === 'lusha') out.lushaUsage = await sources.lushaUsage().catch(() => null);
     res.json({ ...out, page: p });
   } catch (err) { fail(res, err); }
 });
@@ -189,12 +181,13 @@ router.post('/leads/:id/decision-makers', async (req, res) => {
     if (limited(req.teamMember.id)) return res.status(429).json({ error: 'Demasiadas búsquedas seguidas. Espera unos minutos.' });
     const out = await sources.apollo({ domains: [lead.company_domain], titles: req.body?.titles || brand.titles, page: 1 });
     out.candidates.forEach((c) => {
-      c.score = scoreLead(c, brand);
       c.city = c.city || lead.city; c.country = c.country || lead.country;
       c.phone = c.phone || null; c.industry = c.industry || lead.industry;
       c.website = c.website || lead.website; c.company_name = c.company_name || lead.company_name;
     });
     await annotate(out.candidates, brand.id);
+    out.candidates.forEach((c) => { const d = scoreDetail(c, brand, {}); c.score = d.score; c.score_reasons = d.reasons; });
+    out.candidates.sort((a, b) => b.score - a.score);
     res.json(out);
   } catch (err) { fail(res, err); }
 });
@@ -225,7 +218,7 @@ router.post('/leads', async (req, res) => {
         source: ['apollo', 'lusha', 'places', 'manual', 'crm'].includes(c.source) ? c.source : 'manual',
         source_key: c.source_key ? String(c.source_key).slice(0, 200) : null,
         status: 'nuevo', step: 0, next_touch_at: now,
-        score: scoreLead(base, brand),
+        score: Number.isFinite(Number(c.score)) && c.score !== null && c.score !== '' ? Math.max(0, Math.min(100, Math.round(Number(c.score)))) : scoreLead(base, brand),
         owner_id: req.teamMember.id,
         raw: c.raw || null,
       };
@@ -319,7 +312,8 @@ router.post('/leads/:id/reveal', async (req, res) => {
     if (found.title && !lead.title) patch.title = found.title;
     if (found.last_name && (!lead.last_name || String(lead.last_name).includes('*'))) patch.last_name = found.last_name;
     const brand = await brandOf(lead.brand);
-    patch.score = scoreLead({ ...lead, ...patch }, brand);
+    // Mantiene el puntaje de la búsqueda y le suma lo que aportan los datos nuevos.
+    patch.score = Math.max(0, Math.min(100, (lead.score ?? scoreLead(lead, brand)) + scoreLead({ ...lead, ...patch }, brand) - scoreLead(lead, brand)));
     const updated = must(await supabase.from('engine_leads').update(patch).eq('id', lead.id).select('*').single());
     res.json({ lead: updated, found: { email: !!found.email, phone: !!found.phone }, provider });
   } catch (err) { fail(res, err); }
@@ -562,6 +556,129 @@ router.get('/crm-lists', async (req, res) => {
   try {
     const tags = must(await supabase.from('tags').select('id, name, color').order('name'));
     res.json({ lists: tags });
+  } catch (err) { fail(res, err); }
+});
+
+// ── Revelar en lote (gasta créditos — solo admin) ────────────────────────────
+router.post('/leads/reveal-bulk', async (req, res) => {
+  try {
+    if (!canSpend(req)) return res.status(403).json({ error: 'Revelar datos gasta créditos: solo admin.' });
+    const ids = (Array.isArray(req.body?.ids) ? req.body.ids : []).slice(0, 25);
+    if (!ids.length) return res.status(400).json({ error: 'Selecciona al menos un lead.' });
+    const leads = must(await supabase.from('engine_leads').select('*').in('id', ids));
+    const results = [];
+    for (const lead of leads) {
+      if (!lead.first_name) { results.push({ id: lead.id, ok: false, error: 'Es un negocio, no una persona.' }); continue; }
+      if (lead.email && lead.phone) { results.push({ id: lead.id, ok: true, skipped: true }); continue; }
+      try {
+        const provider = req.body?.provider || (lead.source === 'lusha' ? 'lusha' : 'apollo');
+        const found = provider === 'lusha' ? await sources.revealLusha(lead) : await sources.revealApollo(lead);
+        const patch = { updated_at: new Date().toISOString() };
+        if (found.email && !lead.email) patch.email = found.email.toLowerCase();
+        if (found.phone && !lead.phone) patch.phone = found.phone;
+        if (found.linkedin_url && !lead.linkedin_url) patch.linkedin_url = found.linkedin_url;
+        if (found.last_name && (!lead.last_name || String(lead.last_name).includes('*'))) patch.last_name = found.last_name;
+        const brand = await brandOf(lead.brand);
+        patch.score = Math.max(0, Math.min(100, (lead.score ?? 0) + scoreLead({ ...lead, ...patch }, brand) - scoreLead(lead, brand)));
+        const updated = must(await supabase.from('engine_leads').update(patch).eq('id', lead.id).select('*').single());
+        results.push({ id: lead.id, ok: true, email: !!found.email, phone: !!found.phone, provider, lead: updated });
+      } catch (err) {
+        results.push({ id: lead.id, ok: false, error: err.message });
+      }
+    }
+    res.json({
+      results,
+      summary: { total: results.length, emails: results.filter((r) => r.email).length, phones: results.filter((r) => r.phone).length, failed: results.filter((r) => !r.ok).length },
+      lushaUsage: await sources.lushaUsage().catch(() => null),
+    });
+  } catch (err) { fail(res, err); }
+});
+
+router.get('/lusha-usage', async (req, res) => {
+  try {
+    if (!canSpend(req)) return res.json({ usage: null });
+    res.json({ usage: await sources.lushaUsage() });
+  } catch (err) { fail(res, err); }
+});
+
+// ── Comparar el mensaje entre marcas para el mismo prospecto ─────────────────
+router.post('/leads/:id/preview-brands', async (req, res) => {
+  try {
+    const lead = must(await supabase.from('engine_leads').select('*').eq('id', req.params.id).single());
+    const all = await loadBrands();
+    const ids = (Array.isArray(req.body?.brands) && req.body.brands.length ? req.body.brands : all.map((b) => b.id)).slice(0, 5);
+    const picked = all.filter((b) => ids.includes(b.id));
+    if (limited(`ai:${req.teamMember.id}`, 120)) return res.status(429).json({ error: 'Demasiadas generaciones seguidas. Espera unos minutos.' });
+    const channel = CHANNELS.includes(req.body?.channel) && req.body.channel !== 'nota' ? req.body.channel : 'email';
+    const previews = await Promise.all(picked.map(async (brand) => {
+      const info = stepInfo(brand, 0);
+      const msg = await generateMessage({ brand, lead: { ...lead, brand: brand.id }, channel, step: 0, goal: info.goal, language: req.body?.language || 'es', previous: [] });
+      return { brand: brand.id, name: brand.name, channel, ...msg, score: scoreLead(lead, brand) };
+    }));
+    res.json({ previews });
+  } catch (err) { fail(res, err); }
+});
+
+// ── Respuestas de Gmail ──────────────────────────────────────────────────────
+router.post('/check-replies', async (req, res) => {
+  try {
+    const out = await replies.checkReplies({ teamMemberId: canSpend(req) ? undefined : req.teamMember.id });
+    res.json(out);
+  } catch (err) { fail(res, err); }
+});
+
+// ── Búsquedas guardadas (compartidas por el equipo) ──────────────────────────
+async function loadSaved() {
+  const { data } = await supabase.from('crm_settings').select('value').eq('key', 'engine_saved_searches').maybeSingle();
+  return Array.isArray(data?.value?.items) ? data.value.items : [];
+}
+const storeSaved = async (items) => must(await supabase.from('crm_settings').upsert({ key: 'engine_saved_searches', value: { items }, updated_at: new Date().toISOString() }, { onConflict: 'key' }));
+
+router.get('/saved-searches', async (req, res) => {
+  try { res.json({ items: await loadSaved() }); } catch (err) { fail(res, err); }
+});
+
+router.post('/saved-searches', async (req, res) => {
+  try {
+    const { name, brand, source, filters } = req.body || {};
+    if (!String(name || '').trim()) return res.status(400).json({ error: 'Ponle un nombre a la búsqueda.' });
+    if (!['apollo', 'lusha', 'places'].includes(source)) return res.status(400).json({ error: 'Fuente inválida.' });
+    await brandOf(brand);
+    const items = await loadSaved();
+    const item = {
+      id: `ss_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
+      name: String(name).trim().slice(0, 80), brand, source,
+      filters: JSON.parse(JSON.stringify(filters || {})),
+      owner_id: req.teamMember.id, owner_name: req.teamMember.full_name || req.teamMember.email,
+      created_at: new Date().toISOString(), last_run_at: null, last_total: null, last_new: null,
+    };
+    if (JSON.stringify(item.filters).length > 4000) return res.status(400).json({ error: 'Filtros demasiado largos.' });
+    await storeSaved([item, ...items].slice(0, 100));
+    res.json({ item });
+  } catch (err) { fail(res, err); }
+});
+
+router.post('/saved-searches/:id/ran', async (req, res) => {
+  try {
+    const items = await loadSaved();
+    const it = items.find((x) => x.id === req.params.id);
+    if (!it) return res.status(404).json({ error: 'No existe esa búsqueda.' });
+    it.last_run_at = new Date().toISOString();
+    it.last_total = Number.isFinite(Number(req.body?.total)) ? Number(req.body.total) : null;
+    it.last_new = Number.isFinite(Number(req.body?.new)) ? Number(req.body.new) : null;
+    await storeSaved(items);
+    res.json({ item: it });
+  } catch (err) { fail(res, err); }
+});
+
+router.delete('/saved-searches/:id', async (req, res) => {
+  try {
+    const items = await loadSaved();
+    const it = items.find((x) => x.id === req.params.id);
+    if (!it) return res.status(404).json({ error: 'No existe esa búsqueda.' });
+    if (it.owner_id !== req.teamMember.id && !canSpend(req)) return res.status(403).json({ error: 'Solo quien la creó o un admin puede borrarla.' });
+    await storeSaved(items.filter((x) => x.id !== req.params.id));
+    res.json({ ok: true });
   } catch (err) { fail(res, err); }
 });
 

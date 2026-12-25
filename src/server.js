@@ -196,3 +196,6 @@ startStaleDealsScheduler();
 
 const { startStaleRemindersScheduler } = require('./utils/staleRemindersScheduler');
 startStaleRemindersScheduler();
+
+const { startEngineRepliesScheduler } = require('./engine/replies');
+startEngineRepliesScheduler();

@@ -49,8 +49,35 @@ function industryTags(keywords) {
   return [...out].slice(0, 20);
 }
 
+// Quita los que tienen en el cargo alguna palabra excluida (veterinario, aeroportuario, practicante…).
+function dropExcluded(list, exclude) {
+  const n = (x) => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const ex = (exclude || []).map(n).filter(Boolean);
+  if (!ex.length) return list;
+  return list.filter((c) => !ex.some((w) => n(c.title).includes(w)));
+}
+
+// Saldo de créditos de Lusha (5 consultas por minuto como máximo → se cachea 60 s).
+let lushaUsageCache = { at: 0, data: null };
+async function lushaUsage() {
+  const key = process.env.LUSHA_API_KEY;
+  if (!key) return null;
+  if (lushaUsageCache.data && Date.now() - lushaUsageCache.at < 60000) return lushaUsageCache.data;
+  const res = await fetch('https://api.lusha.com/v3/account/usage', { headers: { api_key: key } });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) return lushaUsageCache.data;
+  const price = (k) => json.pricing?.[k] || null;
+  const data = {
+    total: json.credits?.total ?? null, used: json.credits?.used ?? null, remaining: json.credits?.remaining ?? null,
+    perResult: price('api_search') ? price('api_search').credits / (price('api_search').perQuantity || 1) : 1,
+    email: price('email'), phone: price('phone'),
+  };
+  lushaUsageCache = { at: Date.now(), data };
+  return data;
+}
+
 // ── Apollo ──────────────────────────────────────────────────────────────────
-async function apollo({ titles, country, keywords, domains, sizes, page = 1 }) {
+async function apollo({ titles, country, keywords, domains, sizes, exactTitles, excludeTitles, page = 1 }) {
   const key = process.env.APOLLO_API_KEY;
   if (!key) throw new SourceError('Apollo no está configurado (falta APOLLO_API_KEY en Railway).');
   const t = splitList(titles);
@@ -58,6 +85,9 @@ async function apollo({ titles, country, keywords, domains, sizes, page = 1 }) {
   if (!t.length && !d.length) throw new SourceError('Indica al menos un cargo o un dominio de empresa.');
   const body = { per_page: PAGE_SIZE, page };
   if (t.length) body.person_titles = t;
+  if (t.length && exactTitles) body.include_similar_titles = false;
+  const ex = splitList(excludeTitles);
+  if (ex.length) body.person_not_titles = ex.slice(0, 30);
   if (country) body.person_locations = [country];
   const tags = industryTags(keywords);
   if (tags.length) body.q_organization_keyword_tags = tags;
@@ -88,14 +118,18 @@ async function apollo({ titles, country, keywords, domains, sizes, page = 1 }) {
     linkedin_url: p.linkedin_url || null,
     email: null,
     phone: null,
+    has_email: p.has_email === true || /verified|likely/i.test(String(p.email_status || '')),
+    has_phone: /yes|maybe/i.test(String(p.has_direct_phone || '')),
     can_reveal: true,
   }));
   const pg = json.pagination || {};
-  return { candidates, total: pg.total_entries ?? null, hasMore: pg.total_pages != null ? page < pg.total_pages : candidates.length >= PAGE_SIZE };
+  const kept = dropExcluded(candidates, ex);
+  return { candidates: kept, hidden: candidates.length - kept.length, total: pg.total_entries ?? null, hasMore: pg.total_pages != null ? page < pg.total_pages : candidates.length >= PAGE_SIZE };
 }
 
 // ── Lusha (API V3) ──────────────────────────────────────────────────────────
-async function lusha({ departments, country, companies, domains, sizes, page = 1 }) {
+async function lusha({ departments, country, companies, domains, sizes, excludeTitles, size, page = 1 }) {
+  const per = [10, 25, 50].includes(Number(size)) ? Number(size) : PAGE_SIZE;
   const key = process.env.LUSHA_API_KEY;
   if (!key) throw new SourceError('Lusha no está configurado (falta LUSHA_API_KEY en Railway).');
   const deps = splitList(departments);
@@ -116,7 +150,7 @@ async function lusha({ departments, country, companies, domains, sizes, page = 1
   const res = await fetch('https://api.lusha.com/v3/contacts/prospecting', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', api_key: key },
-    body: JSON.stringify({ pagination: { page: page - 1, size: PAGE_SIZE }, filters, options: { includePartialProfiles: true } }),
+    body: JSON.stringify({ pagination: { page: page - 1, size: per }, filters, options: { includePartialProfiles: true } }),
   });
   const json = await res.json().catch(() => ({}));
   if (!res.ok) throw new SourceError(lushaErrorMessage(res.status, json), res.status === 429 ? 429 : 400);
@@ -139,7 +173,10 @@ async function lusha({ departments, country, companies, domains, sizes, page = 1
     can_reveal: true,
   }));
   const total = Number.isFinite(json.pagination?.total) ? json.pagination.total : null;
-  return { candidates, total, hasMore: total != null ? page * PAGE_SIZE < total : rows.length >= PAGE_SIZE };
+  lushaUsageCache.at = 0; // la búsqueda gastó créditos: el saldo cacheado ya no vale
+  const kept = dropExcluded(candidates, splitList(excludeTitles));
+  const creditsCharged = Number.isFinite(json.billing?.creditsCharged) ? json.billing.creditsCharged : null;
+  return { candidates: kept, hidden: candidates.length - kept.length, total, creditsCharged, hasMore: total != null ? page * per < total : rows.length >= per };
 }
 
 // ── Google Places (API New, Text Search) ────────────────────────────────────
@@ -265,4 +302,4 @@ function sourcesStatus() {
 }
 
 module.exports = {
-  industryTags, apollo, lusha, places, revealApollo, revealLusha, sourcesStatus, domainOf, SourceError, PAGE_SIZE };
+  industryTags, dropExcluded, lushaUsage, apollo, lusha, places, revealApollo, revealLusha, sourcesStatus, domainOf, SourceError, PAGE_SIZE };
