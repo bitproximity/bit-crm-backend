@@ -51,6 +51,8 @@ function titleFit(title, targets) {
 
 function seniority(title) {
   const t = norm(title);
+  // «Asistente del CEO», «Executive Support to CEO»: menciona al jefe, no lo es.
+  if (/\b(asistente|assistant|asist|secretari[oa]|support to|soporte (a|al|de)|apoyo (a|al)|executive support|ejecutiva de apoyo|practicante|intern|pasante|trainee)\b/.test(t)) return { pts: 0, why: 'apoyo, no decide' };
   if (/\b(ceo|coo|cmo|cto|cio|chief|presidente|president|owner|dueno|duena|founder|fundador|socio|gerente general|general manager|country manager|vp|vice ?president)\b/.test(t)) return { pts: 15, why: 'alta dirección' };
   if (/\b(director|directora|gerente|manager|head)\b/.test(t)) return { pts: 12, why: 'gerencia' };
   if (/\b(jefe|jefa|lider|coordinador|coordinadora|supervisor|supervisora|encargado|responsable)\b/.test(t)) return { pts: 6, why: 'mando medio' };

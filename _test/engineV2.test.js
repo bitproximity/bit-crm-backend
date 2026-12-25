@@ -60,6 +60,9 @@ const srv = app.listen(0, async () => {
     // 1) Puntaje: ya no todos iguales
     ok(titleFit('Marketing Manager', ['Gerente de Marketing']).why === 'cargo exacto', 'cargo en inglés calza con el buscado en español');
     ok(titleFit('Gerente de Operaciones Aeroportuarias', ['Gerente de Marketing']).why === 'decisor de otra área', 'cargo de otra área puntúa bajo');
+    const { scoreDetail: sd } = require('../src/engine/scoring');
+    const sup = sd({ first_name: 'Y', title: 'Operations Manager | Executive Support to CEO' }, { titles: [] }, { titles: 'Gerente de Operaciones' });
+    ok(!sup.reasons.some((x) => /alta dirección/.test(x)), 'apoyo al CEO no cuenta como alta dirección');
     let r = await call('POST', '/api/engine/search', { source: 'apollo', brand: 'bitmusic', filters: { titles: 'Gerente de Marketing', keywords: 'Restaurantes' } });
     const scores = r.body.candidates.map((c) => c.score);
     ok(new Set(scores).size >= 3, `puntajes distintos (${scores.join(', ')})`);
